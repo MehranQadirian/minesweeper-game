@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/design/neo_theme.dart';
-import '../../../../core/design/neo_widgets.dart';
 import '../../application/game_controller.dart';
 import '../../application/input_state.dart';
 import '../../domain/cell.dart';
@@ -137,35 +136,31 @@ class _MineCellState extends ConsumerState<MineCell> {
         ? 1
         : (pressedTouch != null && !over ? 0.55 : 0);
 
-    final gap = (size * 0.06).clamp(2.0, 3.5);
-    final radius = (size * 0.22).clamp(4.0, 10.0);
-
-    Widget body = Padding(
-      padding: EdgeInsets.all(gap),
-      child: DecoratedBox(
-        position: DecorationPosition.foreground,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(radius),
-          border: focused ? Border.all(color: neo.accent, width: 2.5) : null,
-        ),
-        child: NeoSurface(
-          elevation: cell.revealed ? NeoElevation.pressed : NeoElevation.raised,
-          depth: depth,
-          radius: radius,
-          shadowScale: (size / 48).clamp(0.35, 0.8),
-          color: fill,
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              if (content != null) Center(child: content),
-              if (pressedTouch == true && hidden && !over)
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: _LongPressRing(color: neo.accent),
-                  ),
-                ),
-            ],
+    Widget body = RepaintBoundary(
+      // Each cell paints into its own layer: an animating cell (press ring,
+      // reveal) never forces the other few hundred cells to repaint.
+      child: TweenAnimationBuilder<double>(
+        tween: Tween<double>(end: depth),
+        duration: NeoMotion.adapt(context, NeoMotion.fast),
+        curve: NeoMotion.curve,
+        builder: (context, t, child) => CustomPaint(
+          painter: _CellPainter(
+            t: t,
+            fill: fill,
+            neo: neo,
+            focusColor: focused ? neo.accent : null,
           ),
+          child: child,
+        ),
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            if (content != null) Center(child: content),
+            if (pressedTouch == true && hidden && !over)
+              Positioned.fill(
+                child: IgnorePointer(child: _LongPressRing(color: neo.accent)),
+              ),
+          ],
         ),
       ),
     );
@@ -193,7 +188,117 @@ class _MineCellState extends ConsumerState<MineCell> {
   }
 }
 
-/// Scale + fade in when first shown (or when [key] changes).
+/// Draws one cell with plain fills (no blur filters, which are far too slow
+/// to repeat for hundreds of cells on a phone). Soft edges come from a few
+/// stacked, offset, low-alpha shapes.
+///
+/// t = 0: raised (light edge top-left, dark edge bottom-right, convex face)
+/// t = 1: inset  (dark inner edge top-left, light inner edge bottom-right)
+class _CellPainter extends CustomPainter {
+  const _CellPainter({
+    required this.t,
+    required this.fill,
+    required this.neo,
+    required this.focusColor,
+  });
+
+  final double t;
+  final Color? fill;
+  final NeoTheme neo;
+  final Color? focusColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final e = size.shortestSide * 0.07; // relief extent
+    final face = (Offset.zero & size).deflate(e);
+    final rr = RRect.fromRectAndRadius(
+      face,
+      Radius.circular(face.shortestSide * 0.24),
+    );
+    final raised = 1 - t;
+
+    if (raised > 0.01) {
+      for (var i = 1; i <= 3; i++) {
+        final o = e * i / 3;
+        canvas.drawRRect(
+          rr.shift(Offset(o, o)),
+          Paint()
+            ..color = neo.shadow.withValues(alpha: neo.shadow.a * 0.3 * raised),
+        );
+        canvas.drawRRect(
+          rr.shift(Offset(-o, -o)),
+          Paint()
+            ..color = neo.highlight.withValues(
+              alpha: neo.highlight.a * 0.45 * raised,
+            ),
+        );
+      }
+    }
+
+    final base = fill ?? neo.surface;
+    final inset = fill ?? neo.insetFill;
+    final top = Color.lerp(Color.lerp(base, neo.highlight, 0.35), inset, t)!;
+    final bottom = Color.lerp(Color.lerp(base, neo.shadow, 0.12), inset, t)!;
+    canvas.drawRRect(
+      rr,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [top, bottom],
+        ).createShader(face),
+    );
+
+    if (t > 0.01) {
+      canvas.save();
+      canvas.clipRRect(rr);
+      for (var i = 1; i <= 3; i++) {
+        final d = e * 0.9 * i / 3;
+        final dark = Path()
+          ..fillType = PathFillType.evenOdd
+          ..addRect(face.inflate(e * 2))
+          ..addRRect(rr.shift(Offset(d, d)));
+        canvas.drawPath(
+          dark,
+          Paint()
+            ..color = neo.insetDark.withValues(alpha: neo.insetDark.a * 0.28 * t),
+        );
+        final light = Path()
+          ..fillType = PathFillType.evenOdd
+          ..addRect(face.inflate(e * 2))
+          ..addRRect(rr.shift(Offset(-d, -d)));
+        canvas.drawPath(
+          light,
+          Paint()
+            ..color = neo.insetLight.withValues(
+              alpha: neo.insetLight.a * 0.35 * t,
+            ),
+        );
+      }
+      canvas.restore();
+    }
+
+    if (focusColor != null) {
+      canvas.drawRRect(
+        rr.deflate(1.25),
+        Paint()
+          ..color = focusColor!
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.5,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_CellPainter old) =>
+      old.t != t ||
+      old.fill != fill ||
+      old.neo != neo ||
+      old.focusColor != focusColor;
+}
+
+/// Scale in when first shown (or when [key] changes). No opacity layer: that
+/// would need an offscreen buffer per cell.
 class _PopIn extends StatelessWidget {
   const _PopIn({
     super.key,
@@ -213,10 +318,8 @@ class _PopIn extends StatelessWidget {
       duration: NeoMotion.adapt(context, duration),
       curve: curve,
       child: child,
-      builder: (context, v, child) => Opacity(
-        opacity: v.clamp(0.0, 1.0),
-        child: Transform.scale(scale: 0.4 + 0.6 * v, child: child),
-      ),
+      builder: (context, v, child) =>
+          Transform.scale(scale: 0.4 + 0.6 * v, child: child),
     );
   }
 }

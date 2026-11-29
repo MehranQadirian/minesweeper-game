@@ -36,9 +36,11 @@ class TimerDisplay extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final seconds = ref.watch(gameControllerProvider.select((s) => s.elapsed));
-    return NeoDisplay(
-      text: _lcd(seconds),
-      semanticLabel: 'Time: $seconds seconds',
+    return RepaintBoundary(
+      child: NeoDisplay(
+        text: _lcd(seconds),
+        semanticLabel: 'Time: $seconds seconds',
+      ),
     );
   }
 }

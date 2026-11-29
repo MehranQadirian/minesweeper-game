@@ -1,0 +1,205 @@
+name: Build & Release
+
+# On every push to main/master: build Android (APK), Linux and Windows,
+# then publish a GitHub Release with all artifacts and auto-written notes.
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  APP_NAME: neo-minesweeper
+
+jobs:
+  # ───────────────────────── Android ─────────────────────────
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Read version
+        id: v
+        run: |
+          echo "version=$(grep '^version:' pubspec.yaml | sed 's/version: *//; s/+.*//')" >> "$GITHUB_OUTPUT"
+
+      - name: Generate platform folder
+        run: flutter create --platforms=android --project-name neo_minesweeper --org dev.neominesweeper .
+
+      - run: flutter pub get
+
+      - name: Analyze & test (non-blocking)
+        continue-on-error: true
+        run: |
+          flutter analyze
+          flutter test
+
+      - name: Build APK
+        run: flutter build apk --release --build-number=${{ github.run_number }}
+
+      - name: Rename
+        run: cp build/app/outputs/flutter-apk/app-release.apk "${APP_NAME}-${{ steps.v.outputs.version }}-android.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: "*.apk"
+          if-no-files-found: error
+
+  # ───────────────────────── Linux ─────────────────────────
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Read version
+        id: v
+        run: |
+          echo "version=$(grep '^version:' pubspec.yaml | sed 's/version: *//; s/+.*//')" >> "$GITHUB_OUTPUT"
+
+      - name: Generate platform folder
+        run: flutter create --platforms=linux --project-name neo_minesweeper --org dev.neominesweeper .
+
+      - run: flutter pub get
+
+      - name: Build Linux
+        run: flutter build linux --release --build-number=${{ github.run_number }}
+
+      - name: Package
+        run: tar -C build/linux/x64/release/bundle -czf "${APP_NAME}-${{ steps.v.outputs.version }}-linux-x64.tar.gz" .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: "*.tar.gz"
+          if-no-files-found: error
+
+  # ───────────────────────── Windows ─────────────────────────
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Read version
+        id: v
+        run: |
+          echo "version=$(grep '^version:' pubspec.yaml | sed 's/version: *//; s/+.*//')" >> "$GITHUB_OUTPUT"
+
+      - name: Generate platform folder
+        run: flutter create --platforms=windows --project-name neo_minesweeper --org dev.neominesweeper .
+
+      - run: flutter pub get
+
+      - name: Build Windows
+        run: flutter build windows --release --build-number=${{ github.run_number }}
+
+      - name: Package
+        shell: pwsh
+        run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath "$env:APP_NAME-${{ steps.v.outputs.version }}-windows-x64.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: "*.zip"
+          if-no-files-found: error
+
+  # ───────────────────────── Release ─────────────────────────
+  release:
+    needs: [android, linux, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Compute tag & notes
+        id: meta
+        run: |
+          VERSION=$(grep '^version:' pubspec.yaml | sed 's/version: *//; s/+.*//')
+          TAG="v${VERSION}-build.${{ github.run_number }}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+          PREV=$(git describe --tags --abbrev=0 2>/dev/null || true)
+          if [ -n "$PREV" ]; then RANGE="$PREV..HEAD"; else RANGE="HEAD"; fi
+
+          {
+            echo "## Neo Minesweeper ${VERSION} (build ${{ github.run_number }})"
+            echo
+            echo "Minesweeper inspired by Windows XP with a Neomorphism (Soft UI) look."
+            echo
+            echo "### Downloads"
+            echo "| Platform | File |"
+            echo "|---|---|"
+            for f in dist/*; do
+              n=$(basename "$f")
+              case "$n" in
+                *android.apk)       p="Android (APK)";;
+                *linux-x64.tar.gz)  p="Linux x64";;
+                *windows-x64.zip)   p="Windows x64";;
+                *)                  p="Other";;
+              esac
+              echo "| $p | \`$n\` |"
+            done
+            echo
+            echo "### Install"
+            echo "- **Android:** download the APK and open it (allow installs from unknown sources). Signed with the debug key — fine for sideloading, not for Play Store."
+            echo "- **Windows:** extract the zip and run \`neo_minesweeper.exe\`."
+            echo "- **Linux:** \`tar xzf <file>\` then run \`./neo_minesweeper\` (needs GTK 3)."
+            echo
+            echo "### Changes"
+            if [ "$RANGE" = "HEAD" ]; then
+              git log -n 20 --pretty='- %s (%h)' HEAD
+            else
+              git log --pretty='- %s (%h)' "$RANGE"
+            fi
+            echo
+            echo "Commit: ${{ github.sha }}"
+          } > RELEASE_NOTES.md
+          cat RELEASE_NOTES.md
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: Neo Minesweeper ${{ steps.meta.outputs.tag }}
+          body_path: RELEASE_NOTES.md
+          files: dist/*

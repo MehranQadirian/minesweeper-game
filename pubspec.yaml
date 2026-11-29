@@ -1,0 +1,24 @@
+name: neo_minesweeper
+description: Minesweeper inspired by Windows XP with a Neomorphism (Soft UI) look. Windows, Linux and Android.
+publish_to: none
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.5.0
+  flutter: ">=3.27.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_riverpod: ^2.6.1 # state management (Notifier API)
+  shared_preferences: ^2.3.2 # settings + best times persistence
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  integration_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true

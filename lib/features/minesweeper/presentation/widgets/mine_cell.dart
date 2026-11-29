@@ -1,39 +1,31 @@
-import 'dart:async';
+import 'dart:math' as math;
 
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/design/neo_theme.dart';
 import '../../../../core/design/neo_widgets.dart';
 import '../../application/game_controller.dart';
+import '../../application/input_state.dart';
 import '../../domain/cell.dart';
 import '../../domain/game_state.dart';
 import 'cell_glyphs.dart';
 
-/// Time a touch must be held to flag a cell.
-const Duration kLongPressDelay = Duration(milliseconds: 350);
-
-/// Renders any cell state and translates raw pointer input into game actions.
+/// Renders any cell state. Pointer input is handled once for the whole grid by
+/// `MineBoard` (so pinch-zoom, panning and taps never fight each other); this
+/// widget only draws, animates and exposes accessibility actions.
 ///
-/// Mouse:  left = reveal (or chord on a number), right = flag,
-///         middle or left+right together = chord.
-/// Touch:  tap = reveal (or chord on a number), long press = flag.
-///
-/// Uses a [Listener] instead of gesture recognisers so that taps and long
-/// presses never fight each other (or the board's pan/zoom).
+/// Depth language (the whole point of Neomorphism, kept unambiguous):
+/// * hidden cell      – raised, convex, with a light + dark shadow pair
+/// * pressed cell     – half pushed in while a finger is on it
+/// * flagged cell     – raised, tinted red, flag glyph
+/// * question cell    – raised, tinted blue, "?" glyph
+/// * revealed cell    – deeply inset, darker fill, inner shadows
 class MineCell extends ConsumerStatefulWidget {
-  const MineCell({
-    super.key,
-    required this.index,
-    required this.size,
-    required this.boardFocus,
-  });
+  const MineCell({super.key, required this.index, required this.size});
 
   final int index;
   final double size;
-  final FocusNode boardFocus;
 
   @override
   ConsumerState<MineCell> createState() => _MineCellState();
@@ -41,96 +33,8 @@ class MineCell extends ConsumerStatefulWidget {
 
 class _MineCellState extends ConsumerState<MineCell> {
   bool _hovered = false;
-  Timer? _longPressTimer;
-  bool _longPressFired = false;
-  bool _cancelled = false;
-  Offset? _downPosition;
-  PointerDeviceKind _kind = PointerDeviceKind.mouse;
-  int _buttons = 0;
-
-  @override
-  void dispose() {
-    _longPressTimer?.cancel();
-    super.dispose();
-  }
 
   GameController get _controller => ref.read(gameControllerProvider.notifier);
-
-  void _onDown(PointerDownEvent e) {
-    _kind = e.kind;
-    _buttons = e.buttons;
-    _downPosition = e.localPosition;
-    _longPressFired = false;
-    _cancelled = false;
-    _longPressTimer?.cancel();
-    if (e.kind != PointerDeviceKind.mouse) {
-      _longPressTimer = Timer(kLongPressDelay, () {
-        _longPressFired = true;
-        unawaited(HapticFeedback.mediumImpact().catchError((Object _) {}));
-        _focusSelf();
-        _controller.toggleFlag(widget.index);
-      });
-    }
-  }
-
-  void _onMove(PointerMoveEvent e) {
-    if (_kind == PointerDeviceKind.mouse) {
-      _buttons |= e.buttons; // second button pressed while the first is held
-      return;
-    }
-    final start = _downPosition;
-    if (start != null && (e.localPosition - start).distance > kTouchSlop) {
-      _cancelled = true;
-      _longPressTimer?.cancel();
-    }
-  }
-
-  void _onUp(PointerUpEvent e) {
-    _longPressTimer?.cancel();
-    final skip = _cancelled || _longPressFired;
-    final size = context.size;
-    final inside = size != null && size.contains(e.localPosition);
-    final buttons = _buttons;
-    _cancelled = false;
-    _longPressFired = false;
-    if (skip || !inside) return;
-
-    _focusSelf();
-    if (_kind == PointerDeviceKind.mouse) {
-      final primary = buttons & kPrimaryMouseButton != 0;
-      final secondary = buttons & kSecondaryMouseButton != 0;
-      final middle = buttons & kMiddleMouseButton != 0;
-      if ((primary && secondary) || middle) {
-        _controller.chord(widget.index);
-      } else if (secondary) {
-        _controller.toggleFlag(widget.index);
-      } else if (primary) {
-        _primaryAction();
-      }
-    } else {
-      _primaryAction();
-    }
-  }
-
-  void _onCancel(PointerCancelEvent e) {
-    _longPressTimer?.cancel();
-    _cancelled = false;
-    _longPressFired = false;
-  }
-
-  void _primaryAction() {
-    final cell = ref.read(gameControllerProvider).game.cells[widget.index];
-    if (cell.revealed) {
-      _controller.chord(widget.index);
-    } else {
-      _controller.reveal(widget.index);
-    }
-  }
-
-  void _focusSelf() {
-    ref.read(boardCursorProvider.notifier).set(widget.index);
-    widget.boardFocus.requestFocus();
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -149,70 +53,119 @@ class _MineCellState extends ConsumerState<MineCell> {
       }),
     );
     final focused = ref.watch(boardCursorProvider.select((c) => c == index));
+    // null = not pressed, false = mouse, true = finger.
+    final pressedTouch = ref.watch(
+      pressedCellProvider.select((p) => p?.index == index ? p!.touch : null),
+    );
 
     final size = widget.size;
-    final glyph = size * 0.72;
+    final glyph = size * 0.7;
     final incorrectFlag = lost && cell.isFlagged && !cell.isMine;
 
+    // (kind, widget) – the kind keys the pop-in animation so it replays only
+    // when the content actually changes.
+    String kind = 'none';
     Widget? content;
     if (cell.revealed) {
       if (cell.isMine) {
+        kind = 'mine';
         content = MineGlyph(size: glyph, color: neo.textPrimary);
       } else if (cell.adjacent > 0) {
+        kind = 'n${cell.adjacent}';
         content = Text(
           '${cell.adjacent}',
           style: TextStyle(
             color: neo.numberColors[cell.adjacent - 1],
-            fontSize: size * 0.52,
+            fontSize: size * 0.54,
             fontWeight: FontWeight.w800,
             height: 1,
           ),
         );
       }
     } else if (incorrectFlag) {
+      kind = 'wrong';
       content = MineGlyph(
         size: glyph,
         color: neo.textPrimary,
         crossedOutColor: neo.danger,
       );
     } else if (cell.isFlagged) {
+      kind = 'flag';
       content = FlagGlyph(
         size: glyph,
         flagColor: neo.danger,
         poleColor: neo.textPrimary,
       );
     } else if (cell.mark == CellMark.question) {
+      kind = 'question';
       content = Text(
         '?',
         style: TextStyle(
           color: neo.accent,
-          fontSize: size * 0.52,
+          fontSize: size * 0.54,
           fontWeight: FontWeight.w800,
           height: 1,
         ),
       );
     }
 
-    final hoverable = !cell.revealed && !over;
-    final fill = exploded
-        ? neo.danger.withValues(alpha: 0.35)
-        : (hoverable && _hovered ? neo.surfaceHover : null);
+    if (content != null) {
+      content = _PopIn(
+        key: ValueKey(kind),
+        // Flags drop in with a springy overshoot; everything else is a soft pop.
+        curve: kind == 'flag' ? Curves.elasticOut : Curves.easeOutBack,
+        duration: kind == 'flag' ? NeoMotion.medium * 2 : NeoMotion.medium,
+        child: content,
+      );
+    }
 
-    final pad = (size * 0.05).clamp(1.0, 2.5);
+    final hidden = !cell.revealed;
+    final hoverable = hidden && !over;
+
+    Color? fill;
+    if (exploded) {
+      fill = Color.alphaBlend(neo.danger.withValues(alpha: 0.4), neo.insetFill);
+    } else if (hidden && cell.isFlagged && !incorrectFlag) {
+      fill = Color.alphaBlend(neo.danger.withValues(alpha: 0.16), neo.surface);
+    } else if (hidden && cell.mark == CellMark.question) {
+      fill = Color.alphaBlend(neo.accent.withValues(alpha: 0.14), neo.surface);
+    } else if (hoverable && _hovered) {
+      fill = neo.surfaceHover;
+    }
+
+    final double depth = cell.revealed
+        ? 1
+        : (pressedTouch != null && !over ? 0.55 : 0);
+
+    final gap = (size * 0.06).clamp(2.0, 3.5);
+    final radius = (size * 0.22).clamp(4.0, 10.0);
+
     Widget body = Padding(
-      padding: EdgeInsets.all(pad),
+      padding: EdgeInsets.all(gap),
       child: DecoratedBox(
         position: DecorationPosition.foreground,
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(NeoRadii.sm * 0.6),
-          border: focused ? Border.all(color: neo.accent, width: 2) : null,
+          borderRadius: BorderRadius.circular(radius),
+          border: focused ? Border.all(color: neo.accent, width: 2.5) : null,
         ),
         child: NeoSurface(
           elevation: cell.revealed ? NeoElevation.pressed : NeoElevation.raised,
-          radius: NeoRadii.sm * 0.6,
-          shadowScale: (size / 40).clamp(0.3, 0.7),
+          depth: depth,
+          radius: radius,
+          shadowScale: (size / 48).clamp(0.35, 0.8),
           color: fill,
-          child: Center(child: content),
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              if (content != null) Center(child: content),
+              if (pressedTouch == true && hidden && !over)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: _LongPressRing(color: neo.accent),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -221,14 +174,7 @@ class _MineCellState extends ConsumerState<MineCell> {
       cursor: hoverable ? SystemMouseCursors.click : SystemMouseCursors.basic,
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
-      child: Listener(
-        behavior: HitTestBehavior.opaque,
-        onPointerDown: _onDown,
-        onPointerMove: _onMove,
-        onPointerUp: _onUp,
-        onPointerCancel: _onCancel,
-        child: body,
-      ),
+      child: body,
     );
 
     final config = ref.read(gameControllerProvider).game.config;
@@ -237,7 +183,7 @@ class _MineCellState extends ConsumerState<MineCell> {
     return Semantics(
       label: 'Row $row, column $col, ${describeCell(cell, incorrectFlag)}',
       button: hoverable || (cell.revealed && cell.adjacent > 0 && !over),
-      onTap: over ? null : _primaryAction,
+      onTap: over ? null : () => _controller.primaryAction(index),
       onLongPress: over || cell.revealed
           ? null
           : () => _controller.toggleFlag(index),
@@ -245,6 +191,81 @@ class _MineCellState extends ConsumerState<MineCell> {
       child: SizedBox(width: size, height: size, child: body),
     );
   }
+}
+
+/// Scale + fade in when first shown (or when [key] changes).
+class _PopIn extends StatelessWidget {
+  const _PopIn({
+    super.key,
+    required this.child,
+    required this.curve,
+    required this.duration,
+  });
+
+  final Widget child;
+  final Curve curve;
+  final Duration duration;
+
+  @override
+  Widget build(BuildContext context) {
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0, end: 1),
+      duration: NeoMotion.adapt(context, duration),
+      curve: curve,
+      child: child,
+      builder: (context, v, child) => Opacity(
+        opacity: v.clamp(0.0, 1.0),
+        child: Transform.scale(scale: 0.4 + 0.6 * v, child: child),
+      ),
+    );
+  }
+}
+
+/// Ring that fills while a finger is held: shows when a long press will fire.
+class _LongPressRing extends StatelessWidget {
+  const _LongPressRing({required this.color});
+
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0, end: 1),
+      duration: kLongPressDelay,
+      builder: (context, v, _) =>
+          CustomPaint(painter: _RingPainter(v, color)),
+    );
+  }
+}
+
+class _RingPainter extends CustomPainter {
+  const _RingPainter(this.progress, this.color);
+
+  final double progress;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // Appear after the first 20 % so a quick tap shows no flicker.
+    final p = ((progress - 0.2) / 0.8).clamp(0.0, 1.0);
+    if (p <= 0) return;
+    final r = size.shortestSide * 0.36;
+    canvas.drawArc(
+      Rect.fromCircle(center: size.center(Offset.zero), radius: r),
+      -math.pi / 2,
+      2 * math.pi * p,
+      false,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
+        ..strokeWidth = math.max(2.5, size.shortestSide * 0.09),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_RingPainter old) =>
+      old.progress != progress || old.color != color;
 }
 
 /// Spoken description of a cell state (also used by tests).

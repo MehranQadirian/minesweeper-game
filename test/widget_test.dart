@@ -224,4 +224,49 @@ void main() {
     expect(game(c).config.cellCount, 480);
     expect(find.text('099'), findsOneWidget);
   });
+
+  testWidgets('flag mode: tap flags, nothing is revealed', (tester) async {
+    final c = await pumpApp(tester);
+    await tester.tap(find.byIcon(Icons.flag));
+    await tester.pump();
+    await tester.tap(cell(0));
+    await tester.pump();
+    expect(game(c).cells[0].isFlagged, isTrue);
+    expect(game(c).cells[0].revealed, isFalse);
+    expect(game(c).status, GameStatus.ready);
+  });
+
+  testWidgets('a second finger (pinch) never reveals a cell', (tester) async {
+    final c = await pumpApp(tester);
+    final a = await tester.startGesture(tester.getCenter(cell(0)), pointer: 1);
+    final b = await tester.startGesture(tester.getCenter(cell(1)), pointer: 2);
+    await a.up();
+    await b.up();
+    await tester.pump();
+    expect(game(c).cells[0].revealed, isFalse);
+    expect(game(c).cells[1].revealed, isFalse);
+    expect(game(c).status, GameStatus.ready);
+  });
+
+  testWidgets('dragging a finger across the board never reveals a cell', (
+    tester,
+  ) async {
+    final c = await pumpApp(tester);
+    final g = await tester.startGesture(tester.getCenter(cell(40)));
+    await g.moveBy(const Offset(40, 0));
+    await g.up();
+    await tester.pump();
+    expect(game(c).status, GameStatus.ready);
+  });
+
+  testWidgets('zoom in button enlarges the board', (tester) async {
+    await pumpApp(tester);
+    final controller = tester
+        .widget<InteractiveViewer>(find.byType(InteractiveViewer))
+        .transformationController!;
+    final before = controller.value.getMaxScaleOnAxis();
+    await tester.tap(find.byIcon(Icons.zoom_in));
+    await tester.pumpAndSettle();
+    expect(controller.value.getMaxScaleOnAxis(), greaterThan(before));
+  });
 }

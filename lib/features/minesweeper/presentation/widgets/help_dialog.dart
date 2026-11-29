@@ -73,13 +73,24 @@ class HelpDialog extends StatelessWidget {
                 ),
                 if (touch) ...[
                   line('Tap', 'reveals a cell.'),
-                  line('Long press', 'places or removes a flag.'),
+                  line(
+                    'Hold',
+                    'a cell until the ring fills to place or remove a flag.',
+                  ),
+                  line(
+                    'Flag button',
+                    'turns on flag mode: tap places flags, hold reveals. '
+                        'The most reliable way to flag.',
+                  ),
                   line(
                     'Tap a number',
                     'when its flags match, opens the '
                         'remaining neighbours (chording).',
                   ),
-                  line('Pinch / drag', 'to zoom and pan large boards.'),
+                  line(
+                    'Pinch, drag, + / −',
+                    'zoom and pan. The fit button shows the whole board.',
+                  ),
                 ] else ...[
                   line('Left click', 'reveals a cell.'),
                   line('Right click', 'places or removes a flag.'),

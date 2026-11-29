@@ -3,6 +3,11 @@ import 'package:flutter/material.dart';
 import 'neo_theme.dart';
 
 /// Base Neomorphism surface: rounded, raised or inset depending on [elevation].
+///
+/// Raised surfaces get a soft convex gradient plus a light/dark shadow pair;
+/// inset surfaces are *really* inset: a darker fill with inner shadows (dark on
+/// the top-left edge, light on the bottom-right edge, matching the light source).
+/// Changing the elevation animates smoothly between the two.
 class NeoSurface extends StatelessWidget {
   const NeoSurface({
     super.key,
@@ -12,6 +17,7 @@ class NeoSurface extends StatelessWidget {
     this.padding,
     this.shadowScale = 1,
     this.color,
+    this.depth,
   });
 
   final Widget child;
@@ -22,29 +28,120 @@ class NeoSurface extends StatelessWidget {
   /// Use values < 1 for small, dense elements such as board cells.
   final double shadowScale;
 
-  /// Overrides the fill colour (ignored for [NeoElevation.pressed]).
+  /// Overrides the base fill colour (for raised) and the inset fill (for pressed).
   final Color? color;
+
+  /// Optional explicit depth, 0 = raised ... 1 = fully inset. Lets a cell show
+  /// a half-pressed state while a finger is on it.
+  final double? depth;
 
   @override
   Widget build(BuildContext context) {
     final neo = context.neo;
-    final inset = elevation == NeoElevation.pressed;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: inset ? null : (color ?? neo.surface),
-        gradient: inset
-            ? LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [neo.insetDark, neo.insetLight],
-              )
-            : null,
-        borderRadius: BorderRadius.circular(radius),
-        boxShadow: neo.shadows(elevation, scale: shadowScale),
-      ),
-      child: padding == null ? child : Padding(padding: padding!, child: child),
+    final target = depth ?? (elevation == NeoElevation.pressed ? 1.0 : 0.0);
+    final base = elevation == NeoElevation.pressed
+        ? NeoElevation.raised
+        : elevation;
+    final inner = padding == null
+        ? child
+        : Padding(padding: padding!, child: child);
+    final insetDepth = (3.5 * shadowScale).clamp(1.2, 6.0);
+
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(end: target),
+      duration: NeoMotion.adapt(context, NeoMotion.fast),
+      curve: NeoMotion.curve,
+      child: inner,
+      builder: (context, t, child) {
+        final fill = color ?? neo.surface;
+        final insetColor = color ?? neo.insetFill;
+        final top = Color.lerp(
+          Color.lerp(fill, neo.highlight, 0.35),
+          insetColor,
+          t,
+        )!;
+        final bottom = Color.lerp(
+          Color.lerp(fill, neo.shadow, 0.12),
+          insetColor,
+          t,
+        )!;
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [top, bottom],
+            ),
+            borderRadius: BorderRadius.circular(radius),
+            boxShadow: neo.shadows(base, scale: shadowScale, fade: 1 - t),
+          ),
+          child: CustomPaint(
+            painter: t > 0
+                ? _InsetPainter(
+                    t: t,
+                    radius: radius,
+                    depth: insetDepth,
+                    dark: neo.insetDark,
+                    light: neo.insetLight,
+                  )
+                : null,
+            child: child,
+          ),
+        );
+      },
     );
   }
+}
+
+/// Paints inner shadows (Flutter's [BoxShadow] has no inset mode).
+class _InsetPainter extends CustomPainter {
+  const _InsetPainter({
+    required this.t,
+    required this.radius,
+    required this.depth,
+    required this.dark,
+    required this.light,
+  });
+
+  final double t;
+  final double radius;
+  final double depth;
+  final Color dark;
+  final Color light;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (t <= 0 || size.isEmpty) return;
+    final rect = Offset.zero & size;
+    final rrect = RRect.fromRectAndRadius(rect, Radius.circular(radius));
+    final sigma = depth * 0.6;
+    canvas.save();
+    canvas.clipRRect(rrect);
+    void inner(Color c, Offset shift) {
+      final path = Path()
+        ..fillType = PathFillType.evenOdd
+        ..addRect(rect.inflate(depth * 4 + 8))
+        ..addRRect(rrect.shift(shift));
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = c.withValues(alpha: c.a * t)
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, sigma),
+      );
+    }
+
+    inner(dark, Offset(depth, depth));
+    inner(light, Offset(-depth, -depth));
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_InsetPainter old) =>
+      old.t != t ||
+      old.radius != radius ||
+      old.depth != depth ||
+      old.dark != dark ||
+      old.light != light;
 }
 
 /// Tappable Neomorphism button with hover, focus and pressed feedback.
@@ -62,7 +159,7 @@ class NeoButton extends StatefulWidget {
       horizontal: NeoSpacing.md,
       vertical: NeoSpacing.sm,
     ),
-    this.minSize = 44,
+    this.minSize = 48,
   });
 
   final Widget child;
@@ -74,7 +171,7 @@ class NeoButton extends StatefulWidget {
   final bool selected;
   final EdgeInsetsGeometry padding;
 
-  /// Minimum width and height; 44 keeps touch targets comfortable.
+  /// Minimum width and height; 48 dp is the Material touch-target size.
   final double minSize;
 
   @override
@@ -127,26 +224,35 @@ class _NeoButtonState extends State<NeoButton> {
               borderRadius: BorderRadius.circular(NeoRadii.md),
               border: _focused ? Border.all(color: neo.accent, width: 2) : null,
             ),
-            child: AnimatedContainer(
-              duration: NeoMotion.fast,
-              constraints: BoxConstraints(
-                minWidth: widget.minSize,
-                minHeight: widget.minSize,
-              ),
-              child: NeoSurface(
-                elevation: inset ? NeoElevation.pressed : NeoElevation.raised,
-                color: _hovered && !inset ? neo.surfaceHover : null,
-                shadowScale: 0.6,
-                padding: widget.padding,
-                child: Center(
-                  widthFactor: 1,
-                  heightFactor: 1,
-                  child: DefaultTextStyle.merge(
-                    style: TextStyle(
-                      color: _enabled ? neo.textPrimary : neo.textSecondary,
-                      fontWeight: FontWeight.w600,
+            child: AnimatedScale(
+              scale: _pressed ? 0.95 : 1,
+              duration: NeoMotion.adapt(context, NeoMotion.fast),
+              curve: NeoMotion.curve,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  minWidth: widget.minSize,
+                  minHeight: widget.minSize,
+                ),
+                child: NeoSurface(
+                  elevation: inset ? NeoElevation.pressed : NeoElevation.raised,
+                  color: _hovered && !inset ? neo.surfaceHover : null,
+                  shadowScale: 0.7,
+                  padding: widget.padding,
+                  child: Center(
+                    widthFactor: 1,
+                    heightFactor: 1,
+                    child: DefaultTextStyle.merge(
+                      style: TextStyle(
+                        color: _enabled ? neo.textPrimary : neo.textSecondary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      child: IconTheme.merge(
+                        data: IconThemeData(
+                          color: _enabled ? neo.textPrimary : neo.textSecondary,
+                        ),
+                        child: widget.child,
+                      ),
                     ),
-                    child: widget.child,
                   ),
                 ),
               ),
@@ -235,7 +341,6 @@ class NeoToggle extends StatelessWidget {
             selected: value,
             semanticLabel: '$label: ${value ? 'on' : 'off'}',
             onPressed: () => onChanged(!value),
-            minSize: 44,
             child: Text(value ? 'On' : 'Off'),
           ),
         ),

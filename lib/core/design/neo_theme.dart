@@ -27,8 +27,15 @@ abstract final class NeoRadii {
 
 /// Motion tokens. Animations stay short and never block input.
 abstract final class NeoMotion {
-  static const Duration fast = Duration(milliseconds: 110);
-  static const Duration medium = Duration(milliseconds: 200);
+  static const Duration fast = Duration(milliseconds: 120);
+  static const Duration medium = Duration(milliseconds: 220);
+  static const Curve curve = Curves.easeOutCubic;
+
+  /// Zero when the user asked the OS to reduce motion.
+  static Duration adapt(BuildContext context, Duration d) =>
+      (MediaQuery.maybeDisableAnimationsOf(context) ?? false)
+      ? Duration.zero
+      : d;
 }
 
 /// Central colour and shadow tokens. One light source: top-left.
@@ -40,6 +47,7 @@ class NeoTheme extends ThemeExtension<NeoTheme> {
     required this.surfaceHover,
     required this.highlight,
     required this.shadow,
+    required this.insetFill,
     required this.insetDark,
     required this.insetLight,
     required this.textPrimary,
@@ -61,6 +69,12 @@ class NeoTheme extends ThemeExtension<NeoTheme> {
 
   /// Dark-side shadow colour.
   final Color shadow;
+
+  /// Fill of a pressed-in (inset) surface: clearly darker than [surface] so
+  /// "pushed in" and "sticking out" can never be confused.
+  final Color insetFill;
+
+  /// Inner shadow colours of an inset surface (dark = top-left, light = bottom-right).
   final Color insetDark;
   final Color insetLight;
 
@@ -73,74 +87,94 @@ class NeoTheme extends ThemeExtension<NeoTheme> {
   /// Colours for the digits 1..8 (index 0 = digit 1). All >= 4.5:1 on [surface].
   final List<Color> numberColors;
 
+  /// Palette rules (eye comfort): no pure white and no pure black; the
+  /// highlight is only a few steps lighter than the surface and the shadow only
+  /// a few steps darker, so the relief is visible without glare. Contrast
+  /// ratios (WCAG, measured with a script): text >= 11:1, secondary text >= 6:1,
+  /// accent / success / danger >= 4.9:1, digits 1-8 >= 4.7:1 on [insetFill].
   static const NeoTheme light = NeoTheme(
     brightness: Brightness.light,
-    surface: Color(0xFFE0E5EC),
-    surfaceHover: Color(0xFFEBEFF5),
-    highlight: Color(0xFFFFFFFF),
-    shadow: Color(0xFFA3B1C6),
-    insetDark: Color(0xFFCDD3DD),
-    insetLight: Color(0xFFE9EDF3),
-    textPrimary: Color(0xFF263040),
-    textSecondary: Color(0xFF4A5568),
-    accent: Color(0xFF2B5BD7),
-    danger: Color(0xFFC62828),
-    success: Color(0xFF1B7F3A),
+    surface: Color(0xFFDDE2EA),
+    surfaceHover: Color(0xFFE5E9F0),
+    highlight: Color(0xFFF1F4F9),
+    shadow: Color(0xFFABB5C5),
+    insetFill: Color(0xFFCBD2DD),
+    insetDark: Color(0xFF8E9AAF),
+    insetLight: Color(0xFFF1F4F9),
+    textPrimary: Color(0xFF1E2633),
+    textSecondary: Color(0xFF445064),
+    accent: Color(0xFF2250C8),
+    danger: Color(0xFFA61E17),
+    success: Color(0xFF146C32),
     numberColors: [
-      Color(0xFF1F4FD8), // 1
-      Color(0xFF1B7F2A), // 2
-      Color(0xFFC62828), // 3
-      Color(0xFF1A237E), // 4
-      Color(0xFF8B1A1A), // 5
-      Color(0xFF00695C), // 6
-      Color(0xFF212121), // 7
-      Color(0xFF55606E), // 8
+      Color(0xFF1A44BA), // 1
+      Color(0xFF166534), // 2
+      Color(0xFFA61B1B), // 3
+      Color(0xFF312E81), // 4
+      Color(0xFF7C2D12), // 5
+      Color(0xFF115E59), // 6
+      Color(0xFF1F2937), // 7
+      Color(0xFF475569), // 8
     ],
   );
 
   static const NeoTheme dark = NeoTheme(
     brightness: Brightness.dark,
-    surface: Color(0xFF2B3038),
-    surfaceHover: Color(0xFF353B45),
-    highlight: Color(0xFF3A414C),
-    shadow: Color(0xFF1B1E23),
-    insetDark: Color(0xFF22262C),
-    insetLight: Color(0xFF30363E),
-    textPrimary: Color(0xFFE8ECF2),
-    textSecondary: Color(0xFFB4BDCB),
-    accent: Color(0xFF7FA4FF),
-    danger: Color(0xFFFF7A7A),
-    success: Color(0xFF6FD08C),
+    surface: Color(0xFF2A2F38),
+    surfaceHover: Color(0xFF323843),
+    highlight: Color(0xFF3A414D),
+    shadow: Color(0xFF181B20),
+    insetFill: Color(0xFF1D2128),
+    insetDark: Color(0xFF101318),
+    insetLight: Color(0xFF38404C),
+    textPrimary: Color(0xFFEEF1F6),
+    textSecondary: Color(0xFFB7C0CE),
+    accent: Color(0xFF8BAEFF),
+    danger: Color(0xFFFF8A84),
+    success: Color(0xFF78D894),
     numberColors: [
-      Color(0xFF7FA4FF), // 1
-      Color(0xFF6FD08C), // 2
-      Color(0xFFFF7A7A), // 3
-      Color(0xFFA9B4FF), // 4
-      Color(0xFFFF9E80), // 5
-      Color(0xFF5FD6C6), // 6
-      Color(0xFFE8ECF2), // 7
-      Color(0xFFB4BDCB), // 8
+      Color(0xFF8BAEFF), // 1
+      Color(0xFF78D894), // 2
+      Color(0xFFFF8A84), // 3
+      Color(0xFFB4BEFF), // 4
+      Color(0xFFFFA98A), // 5
+      Color(0xFF63DCCB), // 6
+      Color(0xFFEEF1F6), // 7
+      Color(0xFFB7C0CE), // 8
     ],
   );
 
   /// Shadow stack for an [elevation]. [scale] shrinks shadows for dense UI
   /// (the board cells) to keep legibility and paint cost low.
-  List<BoxShadow> shadows(NeoElevation elevation, {double scale = 1}) {
+  /// [fade] (0..1) scales the opacity, used while a surface animates to inset.
+  List<BoxShadow> shadows(
+    NeoElevation elevation, {
+    double scale = 1,
+    double fade = 1,
+  }) {
     switch (elevation) {
       case NeoElevation.flat:
       case NeoElevation.pressed:
         return const [];
       case NeoElevation.raised:
-        return _stack(offset: 4 * scale, blur: 10 * scale);
+        return _stack(offset: 4 * scale, blur: 9 * scale, fade: fade);
       case NeoElevation.floating:
-        return _stack(offset: 8 * scale, blur: 22 * scale);
+        return _stack(offset: 8 * scale, blur: 20 * scale, fade: fade);
     }
   }
 
-  List<BoxShadow> _stack({required double offset, required double blur}) => [
-    BoxShadow(color: shadow, offset: Offset(offset, offset), blurRadius: blur),
+  List<BoxShadow> _stack({
+    required double offset,
+    required double blur,
+    required double fade,
+  }) => [
     BoxShadow(
-      color: highlight,
+      color: shadow.withValues(alpha: shadow.a * fade),
+      offset: Offset(offset, offset),
+      blurRadius: blur,
+    ),
+    BoxShadow(
+      color: highlight.withValues(alpha: highlight.a * fade),
       offset: Offset(-offset, -offset),
       blurRadius: blur,
     ),
@@ -153,6 +187,7 @@ class NeoTheme extends ThemeExtension<NeoTheme> {
     surfaceHover: surfaceHover,
     highlight: highlight,
     shadow: shadow,
+    insetFill: insetFill,
     insetDark: insetDark,
     insetLight: insetLight,
     textPrimary: textPrimary,

@@ -29,6 +29,7 @@ class ResultBanner extends ConsumerWidget {
                 : 'You win! $elapsed s')
           : 'Boom! You hit a mine.';
       child = Semantics(
+        key: ValueKey(status),
         liveRegion: true,
         label: message,
         excludeSemantics: true,
@@ -61,12 +62,25 @@ class ResultBanner extends ConsumerWidget {
         ),
       );
     } else {
-      child = const SizedBox.shrink();
+      child = const SizedBox.shrink(key: ValueKey('none'));
     }
+    final duration = NeoMotion.adapt(context, NeoMotion.medium);
     return AnimatedSize(
-      duration: NeoMotion.medium,
+      duration: duration,
+      curve: NeoMotion.curve,
       alignment: Alignment.topCenter,
-      child: child,
+      child: AnimatedSwitcher(
+        duration: duration,
+        switchInCurve: Curves.easeOutBack,
+        transitionBuilder: (child, animation) => FadeTransition(
+          opacity: animation,
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.85, end: 1).animate(animation),
+            child: child,
+          ),
+        ),
+        child: child,
+      ),
     );
   }
 }

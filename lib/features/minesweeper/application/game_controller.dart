@@ -79,6 +79,16 @@ class GameController extends Notifier<GameSession> {
     _apply(_engine.chord(state.game, index));
   }
 
+  /// Reveals a hidden cell, or chords a revealed number.
+  void primaryAction(int index) {
+    final cell = state.game.cells[index];
+    if (cell.revealed) {
+      chord(index);
+    } else {
+      reveal(index);
+    }
+  }
+
   /// Starts a new game with the current configuration.
   void restart() {
     _stopTimer();

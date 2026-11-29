@@ -4,14 +4,23 @@ Tokens: `lib/core/design/neo_theme.dart`. Light source top-left.
 
 | Token | Light | Dark |
 |---|---|---|
-| surface | #E0E5EC | #2B3038 |
-| highlight / shadow | #FFFFFF / #A3B1C6 | #3A414C / #1B1E23 |
-| text primary / secondary | #263040 / #4A5568 | #E8ECF2 / #B4BDCB |
-| accent / danger / success | #2B5BD7 / #C62828 / #1B7F3A | #7FA4FF / #FF7A7A / #6FD08C |
+| surface | #DDE2EA | #2A2F38 |
+| highlight / shadow | #F1F4F9 / #ABB5C5 | #3A414D / #181B20 |
+| inset fill (pushed-in) | #CBD2DD | #1D2128 |
+| text primary / secondary | #1E2633 / #445064 | #EEF1F6 / #B7C0CE |
+| accent / danger / success | #2250C8 / #A61E17 / #146C32 | #8BAEFF / #FF8A84 / #78D894 |
 
-Elevations: flat, raised, pressed (gradient inset), floating. Spacing 4/8/16/24/32, radii 8/14/22, motion 110/200 ms.
-Number colours 1–8 are chosen for readability on the surface (not the classic palette exactly).
+Eye comfort: no pure white or black anywhere; highlight and shadow are only a few steps from the surface.
+Measured WCAG contrast (script): text >= 11:1, secondary text >= 6:1, accent/success/danger >= 4.9:1,
+digits 1-8 >= 4.7:1 on the inset fill.
 
-Components: `NeoSurface`, `NeoButton` (hover/focus/pressed, min 44 dp), `NeoSegmented`, `NeoToggle`, `NeoStepper`, `NeoDisplay`;
-game: `MineCell`, `MineBoard`, `GameHeader`, `ResultBanner`, `PauseOverlay`, `HelpDialog`, `SettingsPanel`.
-Mine/flag glyphs are original `CustomPainter` drawings. Contrast values were chosen by design but not measured with a tool.
+Depth language (never ambiguous): hidden = raised + convex gradient; pressed = half pushed in;
+flagged = raised + red tint; question = raised + blue tint; revealed = deeply inset (darker fill + inner shadows).
+Inset is drawn with a real inner-shadow painter (dark top-left, light bottom-right).
+
+Motion: raised <-> inset animates (120 ms), buttons squash on press, glyphs pop in (flag springs), banner scales in,
+zoom buttons animate (240 ms). All motion is disabled when the OS "reduce motion" setting is on.
+
+Components: `NeoSurface`, `NeoButton` (hover/focus/pressed, min 48 dp), `NeoSegmented`, `NeoToggle`, `NeoStepper`, `NeoDisplay`;
+game: `MineCell` (visual only), `MineBoard` (all pointer input), `GameHeader`, `ResultBanner`, `PauseOverlay`, `HelpDialog`, `SettingsPanel`.
+Mine/flag glyphs are original `CustomPainter` drawings.

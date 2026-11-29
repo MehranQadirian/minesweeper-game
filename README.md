@@ -30,12 +30,12 @@ flutter run -d linux          # or: -d windows, -d <android device id>
 | | Desktop | Android |
 |---|---|---|
 | Reveal | Left click | Tap |
-| Flag | Right click | Long press |
+| Flag | Right click | Hold until the ring fills, or turn on **Flag** mode (tap flags, hold reveals) |
 | Chord | Click a satisfied number, middle click, or both buttons | Tap a satisfied number |
 | Keyboard | Arrows, Space, F, C, F2 / Ctrl+N (new), P (pause) | – |
 
 First click is always safe and opens an area. Question marks can be enabled in settings.
-Large boards on small screens can be panned and zoomed.
+Pinch / scroll wheel / zoom buttons zoom the board; drag pans; the fit button shows the whole board.
 
 ## Build
 

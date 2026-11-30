@@ -44,6 +44,11 @@ jobs:
 
       - run: flutter pub get
 
+      - name: App name and icon
+        run: |
+          sed -i 's/android:label="[^"]*"/android:label="Neo Minesweeper"/' android/app/src/main/AndroidManifest.xml
+          dart run flutter_launcher_icons -f flutter_launcher_icons-android.yaml
+
       - name: Analyze & test (non-blocking)
         continue-on-error: true
         run: |
@@ -88,11 +93,17 @@ jobs:
 
       - run: flutter pub get
 
+      - name: App name
+        run: sed -i 's/"neo_minesweeper"/"Neo Minesweeper"/g' linux/runner/my_application.cc
+
       - name: Build Linux
         run: flutter build linux --release --build-number=${{ github.run_number }}
 
       - name: Package
-        run: tar -C build/linux/x64/release/bundle -czf "${APP_NAME}-${{ steps.v.outputs.version }}-linux-x64.tar.gz" .
+        run: |
+          cp assets/icon/icon_win.png build/linux/x64/release/bundle/neo_minesweeper.png
+          printf '[Desktop Entry]\nType=Application\nName=Neo Minesweeper\nExec=neo_minesweeper\nIcon=neo_minesweeper\nCategories=Game;LogicGame;\n' > build/linux/x64/release/bundle/neo_minesweeper.desktop
+          tar -C build/linux/x64/release/bundle -czf "${APP_NAME}-${{ steps.v.outputs.version }}-linux-x64.tar.gz" .
 
       - uses: actions/upload-artifact@v4
         with:
@@ -123,6 +134,12 @@ jobs:
         run: flutter create --platforms=windows --project-name neo_minesweeper --org dev.neominesweeper .
 
       - run: flutter pub get
+
+      - name: App name and icon
+        run: |
+          sed -i 's/L"neo_minesweeper"/L"Neo Minesweeper"/' windows/runner/main.cpp
+          sed -i -E '/(FileDescription|ProductName)/ s/"neo_minesweeper"/"Neo Minesweeper"/' windows/runner/Runner.rc
+          dart run flutter_launcher_icons -f flutter_launcher_icons-windows.yaml
 
       - name: Build Windows
         run: flutter build windows --release --build-number=${{ github.run_number }}
@@ -183,7 +200,7 @@ jobs:
             echo "### Install"
             echo "- **Android:** download the APK and open it (allow installs from unknown sources). Signed with the debug key — fine for sideloading, not for Play Store."
             echo "- **Windows:** extract the zip and run \`neo_minesweeper.exe\`."
-            echo "- **Linux:** \`tar xzf <file>\` then run \`./neo_minesweeper\` (needs GTK 3)."
+            echo "- **Linux:** \`tar xzf <file>\` then run \`./neo_minesweeper\` (needs GTK 3). A \`.desktop\` file and icon are included."
             echo
             echo "### Changes"
             if [ "$RANGE" = "HEAD" ]; then

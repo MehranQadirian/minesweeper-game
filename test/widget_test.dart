@@ -56,7 +56,7 @@ GameState game(ProviderContainer c) => c.read(gameControllerProvider).game;
 void main() {
   testWidgets('shows header and a 9x9 board with counters', (tester) async {
     await pumpApp(tester);
-    expect(find.text('Minesweeper'), findsOneWidget);
+    expect(find.text('Neo Minesweeper'), findsOneWidget);
     expect(find.byType(MineCell), findsNWidgets(81));
     expect(find.text('010'), findsOneWidget); // mines remaining
     expect(find.text('000'), findsOneWidget); // timer

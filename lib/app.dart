@@ -13,7 +13,7 @@ class MinesweeperApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final themeMode = ref.watch(settingsProvider.select((s) => s.themeMode));
     return MaterialApp(
-      title: 'Minesweeper',
+      title: 'Neo Minesweeper',
       debugShowCheckedModeBanner: false,
       theme: buildNeoThemeData(NeoTheme.light),
       darkTheme: buildNeoThemeData(NeoTheme.dark),

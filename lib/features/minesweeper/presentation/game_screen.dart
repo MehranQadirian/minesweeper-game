@@ -187,7 +187,7 @@ class _Title extends StatelessWidget {
     return Semantics(
       header: true,
       child: Text(
-        'Minesweeper',
+        'Neo Minesweeper',
         style: TextStyle(
           color: context.neo.textPrimary,
           fontSize: 24,

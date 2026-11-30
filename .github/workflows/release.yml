@@ -47,7 +47,7 @@ jobs:
       - name: App name and icon
         run: |
           sed -i 's/android:label="[^"]*"/android:label="Neo Minesweeper"/' android/app/src/main/AndroidManifest.xml
-          dart run flutter_launcher_icons -f flutter_launcher_icons-android.yaml
+          dart run flutter_launcher_icons -f tool/icons/android.yaml
 
       - name: Analyze & test (non-blocking)
         continue-on-error: true
@@ -139,7 +139,7 @@ jobs:
         run: |
           sed -i 's/L"neo_minesweeper"/L"Neo Minesweeper"/' windows/runner/main.cpp
           sed -i -E '/(FileDescription|ProductName)/ s/"neo_minesweeper"/"Neo Minesweeper"/' windows/runner/Runner.rc
-          dart run flutter_launcher_icons -f flutter_launcher_icons-windows.yaml
+          dart run flutter_launcher_icons -f tool/icons/windows.yaml
 
       - name: Build Windows
         run: flutter build windows --release --build-number=${{ github.run_number }}

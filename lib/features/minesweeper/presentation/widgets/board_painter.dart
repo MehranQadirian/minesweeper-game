@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -12,14 +13,16 @@ import '../../domain/game_config.dart';
 import 'cell_glyphs.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
-// The whole board is drawn by ONE CustomPainter instead of one widget per cell.
+// The whole board is drawn on canvases, not with one widget per cell.
 //
-// * Every static cell look is recorded once into a ui.Picture ("sprite") and
-//   replayed with drawPicture: no per-cell widgets, layers, or rebuilds.
-// * Only cells inside the visible window (plus a small margin) are drawn.
-// * Zoomed far out, cells are drawn as flat rectangles (level of detail).
-// * Only cells that are animating / pressed / hovered take the slower path.
-// Result: cost depends on what is on screen, not on the board size.
+// BASE layer (BoardPainter): every static cell is ONE textured quad of a sprite
+//   atlas (ui.Image, rasterised once per theme/zoom tier) submitted with a single
+//   drawRawAtlas call. It repaints only when the cells, the visible window or
+//   the atlas change. Mouse hover, a pressed finger and animations never touch it.
+// OVERLAY layer (BoardOverlayPainter): draws only the few cells that are
+//   animating, hovered, pressed or under the keyboard cursor.
+// Only cells in the viewport (+margin) are submitted, and zoomed far out the
+// cells become flat rectangles (level of detail).
 // ─────────────────────────────────────────────────────────────────────────────
 
 /// Index of every distinct static cell look (indexes [CellArt.sprites]).
@@ -72,6 +75,12 @@ class CellAnim {
 
   final int startMs;
   final CellAnimKind kind;
+}
+
+RRect faceRRect(double size) {
+  final e = size * 0.07; // relief extent
+  final face = Rect.fromLTWH(0, 0, size, size).deflate(e);
+  return RRect.fromRectAndRadius(face, Radius.circular(face.shortestSide * 0.24));
 }
 
 /// Plain fills (no blur filters; far too slow to repeat for many cells).
@@ -283,18 +292,85 @@ class CellArt {
   }
 
   void paintFocus(Canvas canvas) {
-    final e = size * 0.07;
-    final face = Rect.fromLTWH(0, 0, size, size).deflate(e);
     canvas.drawRRect(
-      RRect.fromRectAndRadius(
-        face,
-        Radius.circular(face.shortestSide * 0.24),
-      ).deflate(1.25),
+      faceRRect(size).deflate(1.25),
       Paint()
         ..color = neo.accent
         ..style = PaintingStyle.stroke
         ..strokeWidth = 2.5,
     );
+  }
+
+  /// Light veil over a hovered hidden cell (drawn on the overlay layer).
+  void paintHover(Canvas canvas) => canvas.drawRRect(
+    faceRRect(size),
+    Paint()..color = neo.highlight.withValues(alpha: neo.highlight.a * 0.4),
+  );
+
+  /// Dark veil over a cell a finger / button is pressing.
+  void paintPressed(Canvas canvas) => canvas.drawRRect(
+    faceRRect(size),
+    Paint()..color = neo.insetDark.withValues(alpha: neo.insetDark.a * 0.25),
+  );
+}
+
+/// Sprite atlas: all cell looks in one GPU image, so the whole visible board is
+/// a single drawRawAtlas call. Resolution follows the zoom (power-of-two-ish
+/// tiers) so cells stay crisp without re-rasterising on every zoom frame.
+class CellAtlas {
+  CellAtlas._(this.image, this.px, this.lookRects);
+
+  final ui.Image image;
+  final int px;
+
+  /// left, top, right, bottom (atlas pixels) per look.
+  final Float32List lookRects;
+
+  static const int _perRow = 8;
+  static const int _pad = 2;
+  static const List<int> _tiers = [32, 48, 64, 96, 128, 192, 256, 384];
+
+  /// Smallest resolution tier with at least [devicePx] pixels per cell.
+  static int tierFor(double devicePx) {
+    for (final t in _tiers) {
+      if (t >= devicePx) return t;
+    }
+    return _tiers.last;
+  }
+
+  /// Returns null if the platform cannot create the image synchronously; the
+  /// painter then falls back to replaying pictures.
+  static CellAtlas? build(CellArt art, int px) {
+    try {
+      final slotSize = px + 2 * _pad;
+      final rows = (Look.count + _perRow - 1) ~/ _perRow;
+      final w = _perRow * slotSize;
+      final h = rows * slotSize;
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(
+        recorder,
+        Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()),
+      );
+      final rects = Float32List(Look.count * 4);
+      final k = px / art.size;
+      for (var look = 0; look < Look.count; look++) {
+        final x = (look % _perRow) * slotSize + _pad;
+        final y = (look ~/ _perRow) * slotSize + _pad;
+        canvas.save();
+        canvas.translate(x.toDouble(), y.toDouble());
+        canvas.scale(k);
+        canvas.drawPicture(art.sprites[look]);
+        canvas.restore();
+        rects[look * 4] = x.toDouble();
+        rects[look * 4 + 1] = y.toDouble();
+        rects[look * 4 + 2] = (x + px).toDouble();
+        rects[look * 4 + 3] = (y + px).toDouble();
+      }
+      final image = recorder.endRecording().toImageSync(w, h);
+      return CellAtlas._(image, px, rects);
+    } on Object {
+      return null;
+    }
   }
 }
 
@@ -367,20 +443,31 @@ class ViewWindow {
   }
 }
 
+ViewRange _rangeOf(
+  ViewWindow? window,
+  CellArt art,
+  GameConfig config,
+  double dpr,
+) =>
+    window?.compute(
+      cell: art.size,
+      cols: config.cols,
+      rows: config.rows,
+      dpr: dpr,
+    ) ??
+    ViewRange(0, config.cols - 1, 0, config.rows - 1, false);
+
+/// BASE layer: every static cell, as one atlas draw call.
 class BoardPainter extends CustomPainter {
   BoardPainter({
     required this.art,
+    required this.atlas,
     required this.cells,
     required this.config,
     required this.lost,
     required this.explodedIndex,
     required this.over,
     required this.anims,
-    required this.clock,
-    required this.pressed,
-    required this.pressStartMs,
-    required this.hover,
-    required this.cursor,
     required this.window,
     required this.dpr,
     required this.onPrimary,
@@ -389,17 +476,15 @@ class BoardPainter extends CustomPainter {
   }) : super(repaint: repaint);
 
   final CellArt art;
+  final CellAtlas? atlas;
   final List<Cell> cells;
   final GameConfig config;
   final bool lost;
   final int? explodedIndex;
   final bool over;
+
+  /// Cells being animated are skipped here; the overlay draws them.
   final Map<int, CellAnim> anims;
-  final Stopwatch clock;
-  final PressedInfo? pressed;
-  final int pressStartMs;
-  final int? hover;
-  final int? cursor;
   final ViewWindow? window;
   final double dpr;
   final void Function(int index) onPrimary;
@@ -409,10 +494,7 @@ class BoardPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final s = art.size;
     final cols = config.cols;
-    final range =
-        window?.compute(cell: s, cols: cols, rows: config.rows, dpr: dpr) ??
-        ViewRange(0, cols - 1, 0, config.rows - 1, false);
-    final now = clock.elapsedMilliseconds;
+    final range = _rangeOf(window, art, config, dpr);
 
     if (range.flat) {
       final paint = Paint();
@@ -435,78 +517,70 @@ class BoardPainter extends CustomPainter {
       return;
     }
 
+    final atlas = this.atlas;
+    if (atlas != null) {
+      final n = (range.c1 - range.c0 + 1) * (range.r1 - range.r0 + 1);
+      final transforms = Float32List(n * 4);
+      final rects = Float32List(n * 4);
+      final scale = s / atlas.px;
+      var k = 0;
+      for (var r = range.r0; r <= range.r1; r++) {
+        for (var c = range.c0; c <= range.c1; c++) {
+          final i = r * cols + c;
+          if (anims.containsKey(i)) continue;
+          final look = lookOf(
+            cells[i],
+            lost: lost,
+            exploded: i == explodedIndex,
+          );
+          final o = k * 4;
+          transforms[o] = scale; // scos
+          transforms[o + 1] = 0; // ssin
+          transforms[o + 2] = c * s; // tx
+          transforms[o + 3] = r * s; // ty
+          rects.setRange(o, o + 4, atlas.lookRects, look * 4);
+          k++;
+        }
+      }
+      if (k > 0) {
+        canvas.drawRawAtlas(
+          atlas.image,
+          Float32List.sublistView(transforms, 0, k * 4),
+          Float32List.sublistView(rects, 0, k * 4),
+          null,
+          null,
+          null,
+          Paint()..filterQuality = FilterQuality.medium,
+        );
+      }
+      return;
+    }
+
+    // Fallback (no atlas): replay the cached pictures.
     for (var r = range.r0; r <= range.r1; r++) {
       for (var c = range.c0; c <= range.c1; c++) {
         final i = r * cols + c;
+        if (anims.containsKey(i)) continue;
         final look = lookOf(cells[i], lost: lost, exploded: i == explodedIndex);
         canvas.save();
         canvas.translate(c * s, r * s);
-        _paintCell(canvas, i, look, now);
+        canvas.drawPicture(art.sprites[look]);
         canvas.restore();
       }
     }
   }
 
-  void _paintCell(Canvas canvas, int i, int look, int now) {
-    final anim = anims[i];
-    final revealedLook = isRevealedLook(look);
-    final isPressed = pressed != null && pressed!.index == i && !over;
-    final isHover = hover == i && look == Look.hidden && !over;
-
-    if (anim == null && !isPressed && !isHover) {
-      canvas.drawPicture(art.sprites[look]);
-    } else {
-      var t = revealedLook ? 1.0 : 0.0;
-      var glyphScale = 1.0;
-      if (anim != null) {
-        final ms = (now - anim.startMs).toDouble();
-        if (anim.kind == CellAnimKind.reveal) {
-          t = Curves.easeOutCubic.transform((ms / 160).clamp(0.0, 1.0));
-          glyphScale =
-              0.4 +
-              0.6 * Curves.easeOutBack.transform((ms / 220).clamp(0.0, 1.0));
-        } else {
-          glyphScale =
-              0.4 +
-              0.6 * Curves.elasticOut.transform((ms / 440).clamp(0.0, 1.0));
-        }
-      }
-      if (isPressed && !revealedLook && t < 0.55) t = 0.55;
-      art.paintDynamic(
-        canvas,
-        look,
-        t,
-        glyphScale,
-        isHover ? art.neo.surfaceHover : null,
-      );
-      if (isPressed && pressed!.touch && !revealedLook) _paintRing(canvas, now);
-    }
-    if (cursor == i) art.paintFocus(canvas);
-  }
-
-  /// Ring that fills while a finger is held: shows when a long press fires.
-  void _paintRing(Canvas canvas, int now) {
-    final progress =
-        (now - pressStartMs) / kLongPressDelay.inMilliseconds; // 0..1+
-    // Appear after the first 20 % so a quick tap shows no flicker.
-    final p = ((progress - 0.2) / 0.8).clamp(0.0, 1.0);
-    if (p <= 0) return;
-    final s = art.size;
-    canvas.drawArc(
-      Rect.fromCircle(center: Offset(s / 2, s / 2), radius: s * 0.36),
-      -math.pi / 2,
-      2 * math.pi * p,
-      false,
-      Paint()
-        ..color = art.neo.accent
-        ..style = PaintingStyle.stroke
-        ..strokeCap = StrokeCap.round
-        ..strokeWidth = math.max(2.5, s * 0.09),
-    );
-  }
-
+  /// Only inputs that change what the static cells look like.
   @override
-  bool shouldRepaint(BoardPainter old) => true;
+  bool shouldRepaint(BoardPainter old) =>
+      !identical(old.cells, cells) ||
+      !identical(old.art, art) ||
+      !identical(old.atlas, atlas) ||
+      old.lost != lost ||
+      old.over != over ||
+      old.explodedIndex != explodedIndex ||
+      old.config != config ||
+      old.dpr != dpr;
 
   // ── accessibility: one semantics node per cell (only built when a screen
   // reader is on; skipped for huge boards) ──
@@ -543,4 +617,139 @@ class BoardPainter extends CustomPainter {
   @override
   bool shouldRebuildSemantics(BoardPainter old) =>
       !identical(old.cells, cells) || old.lost != lost || old.over != over;
+}
+
+/// OVERLAY layer: animating cells, hover, press feedback and keyboard cursor.
+/// Cheap to repaint (a handful of cells), so mouse movement never repaints the
+/// base layer.
+class BoardOverlayPainter extends CustomPainter {
+  BoardOverlayPainter({
+    required this.art,
+    required this.cells,
+    required this.config,
+    required this.lost,
+    required this.explodedIndex,
+    required this.over,
+    required this.anims,
+    required this.clock,
+    required this.pressed,
+    required this.pressStartMs,
+    required this.hover,
+    required this.cursor,
+    required this.window,
+    required this.dpr,
+    required Listenable repaint,
+  }) : super(repaint: repaint);
+
+  final CellArt art;
+  final List<Cell> cells;
+  final GameConfig config;
+  final bool lost;
+  final int? explodedIndex;
+  final bool over;
+  final Map<int, CellAnim> anims;
+  final Stopwatch clock;
+  final PressedInfo? pressed;
+  final int pressStartMs;
+  final int? hover;
+  final int? cursor;
+  final ViewWindow? window;
+  final double dpr;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final range = _rangeOf(window, art, config, dpr);
+    if (range.flat) return; // tiny cells: no effects
+    final cols = config.cols;
+    final s = art.size;
+    final now = clock.elapsedMilliseconds;
+
+    bool visible(int i) {
+      final c = i % cols;
+      final r = i ~/ cols;
+      return c >= range.c0 && c <= range.c1 && r >= range.r0 && r <= range.r1;
+    }
+
+    int lookAt(int i) =>
+        lookOf(cells[i], lost: lost, exploded: i == explodedIndex);
+
+    void at(int i, void Function() draw) {
+      canvas.save();
+      canvas.translate((i % cols) * s, (i ~/ cols) * s);
+      draw();
+      canvas.restore();
+    }
+
+    // Animating cells (the base layer skips them).
+    anims.forEach((i, anim) {
+      if (i >= cells.length || !visible(i)) return;
+      final look = lookAt(i);
+      var t = isRevealedLook(look) ? 1.0 : 0.0;
+      var glyphScale = 1.0;
+      final ms = (now - anim.startMs).toDouble();
+      if (anim.kind == CellAnimKind.reveal) {
+        t = Curves.easeOutCubic.transform((ms / 160).clamp(0.0, 1.0));
+        glyphScale =
+            0.4 +
+            0.6 * Curves.easeOutBack.transform((ms / 220).clamp(0.0, 1.0));
+      } else {
+        glyphScale =
+            0.4 +
+            0.6 * Curves.elasticOut.transform((ms / 440).clamp(0.0, 1.0));
+      }
+      at(i, () => art.paintDynamic(canvas, look, t, glyphScale, null));
+    });
+
+    final h = hover;
+    if (h != null &&
+        !over &&
+        h < cells.length &&
+        visible(h) &&
+        !anims.containsKey(h) &&
+        lookAt(h) == Look.hidden) {
+      at(h, () => art.paintHover(canvas));
+    }
+
+    final p = pressed;
+    if (p != null &&
+        !over &&
+        p.index < cells.length &&
+        visible(p.index) &&
+        !anims.containsKey(p.index) &&
+        !isRevealedLook(lookAt(p.index))) {
+      at(p.index, () {
+        art.paintPressed(canvas);
+        if (p.touch) _paintRing(canvas, now);
+      });
+    }
+
+    final c = cursor;
+    if (c != null && c < cells.length && visible(c)) {
+      at(c, () => art.paintFocus(canvas));
+    }
+  }
+
+  /// Ring that fills while a finger is held: shows when a long press fires.
+  void _paintRing(Canvas canvas, int now) {
+    final progress =
+        (now - pressStartMs) / kLongPressDelay.inMilliseconds; // 0..1+
+    // Appear after the first 20 % so a quick tap shows no flicker.
+    final p = ((progress - 0.2) / 0.8).clamp(0.0, 1.0);
+    if (p <= 0) return;
+    final s = art.size;
+    canvas.drawArc(
+      Rect.fromCircle(center: Offset(s / 2, s / 2), radius: s * 0.36),
+      -math.pi / 2,
+      2 * math.pi * p,
+      false,
+      Paint()
+        ..color = art.neo.accent
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
+        ..strokeWidth = math.max(2.5, s * 0.09),
+    );
+  }
+
+  @override
+  bool shouldRepaint(BoardOverlayPainter old) => true;
 }

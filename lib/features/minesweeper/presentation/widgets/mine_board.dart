@@ -73,8 +73,13 @@ class _MineBoardState extends ConsumerState<MineBoard>
   final Stopwatch _clock = Stopwatch()..start();
   late final Ticker _ticker = createTicker(_onTick);
   final ValueNotifier<int> _frame = ValueNotifier<int>(0);
+  /// Bumped when the BASE layer must repaint (visible window / detail level,
+  /// atlas, finished animations). Hover/press/animation frames never bump it.
   final ValueNotifier<int> _viewTick = ValueNotifier<int>(0);
-  late final Listenable _repaint = Listenable.merge([_frame, _viewTick]);
+  CellAtlas? _atlas;
+  CellArt? _atlasArt;
+  int _atlasPx = 0;
+  bool _atlasFailed = false;
   ViewRange? _lastRange;
   double _dpr = 1;
   bool _reduceMotion = false;
@@ -128,10 +133,36 @@ class _MineBoardState extends ConsumerState<MineBoard>
       rows: config.rows,
       dpr: _dpr,
     );
-    if (r != _lastRange) {
+    final atlasChanged = _ensureAtlas();
+    if (r != _lastRange || atlasChanged) {
       _lastRange = r;
       _viewTick.value++;
     }
+  }
+
+  /// Keeps the sprite atlas at a resolution matching the zoom (with hysteresis,
+  /// so it is rebuilt rarely). Returns true if it was rebuilt.
+  bool _ensureAtlas() {
+    final art = _art;
+    if (art == null || _atlasFailed) return false;
+    final scale = widget.viewTransform?.value.getMaxScaleOnAxis() ?? 1.0;
+    final need = CellAtlas.tierFor(
+      widget.cellSize * (scale <= 0 ? 1.0 : scale) * _dpr,
+    );
+    final stale = !identical(_atlasArt, art);
+    if (!stale && _atlas != null && need <= _atlasPx && need * 2 > _atlasPx) {
+      return false; // current tier is good enough
+    }
+    final built = CellAtlas.build(art, need);
+    if (built == null) {
+      _atlasFailed = true;
+      _atlas = null;
+    } else {
+      _atlas = built;
+      _atlasPx = need;
+      _atlasArt = art;
+    }
+    return true;
   }
 
   void _ensureTicker() {
@@ -140,7 +171,9 @@ class _MineBoardState extends ConsumerState<MineBoard>
 
   void _onTick(Duration elapsed) {
     final now = _clock.elapsedMilliseconds;
+    final before = _anims.length;
     _anims.removeWhere((k, a) => now - a.startMs > 520);
+    if (_anims.length != before) _viewTick.value++; // base now draws them
     _frame.value++;
     final holding = ref.read(pressedCellProvider)?.touch ?? false;
     if (_anims.isEmpty && !holding) _ticker.stop();
@@ -383,6 +416,8 @@ class _MineBoardState extends ConsumerState<MineBoard>
       art = _art = CellArt(neo, widget.cellSize);
     }
 
+    _ensureAtlas();
+
     ref.listen<List<Cell>>(
       gameControllerProvider.select((s) => s.game.cells),
       _onCellsChanged,
@@ -400,7 +435,22 @@ class _MineBoardState extends ConsumerState<MineBoard>
       dpr: _dpr,
     );
 
-    final painter = BoardPainter(
+    final base = BoardPainter(
+      art: art,
+      atlas: _atlas,
+      cells: game.cells,
+      config: config,
+      lost: game.status == GameStatus.lost,
+      explodedIndex: game.explodedIndex,
+      over: game.isOver,
+      anims: _anims,
+      window: window,
+      dpr: _dpr,
+      onPrimary: _controller.primaryAction,
+      onFlag: _controller.toggleFlag,
+      repaint: _viewTick,
+    );
+    final overlay = BoardOverlayPainter(
       art: art,
       cells: game.cells,
       config: config,
@@ -415,9 +465,11 @@ class _MineBoardState extends ConsumerState<MineBoard>
       cursor: _cursorVisible ? cursor : null,
       window: window,
       dpr: _dpr,
-      onPrimary: _controller.primaryAction,
-      onFlag: _controller.toggleFlag,
-      repaint: _repaint,
+      repaint: Listenable.merge([_frame, _viewTick]),
+    );
+    final canvasSize = Size(
+      widget.cellSize * config.cols,
+      widget.cellSize * config.rows,
     );
 
     return Focus(
@@ -437,6 +489,7 @@ class _MineBoardState extends ConsumerState<MineBoard>
         container: true,
         child: NeoSurface(
           elevation: NeoElevation.floating,
+          softShadows: false, // a big blurred shadow is re-rasterised on every zoom frame
           radius: NeoRadii.lg,
           padding: const EdgeInsets.all(kBoardPadding),
           child: MouseRegion(
@@ -451,15 +504,26 @@ class _MineBoardState extends ConsumerState<MineBoard>
               onPointerMove: _onMove,
               onPointerUp: _onUp,
               onPointerCancel: _onCancel,
-              child: RepaintBoundary(
-                child: CustomPaint(
-                  key: kBoardCanvasKey,
-                  size: Size(
-                    widget.cellSize * config.cols,
-                    widget.cellSize * config.rows,
+              child: Stack(
+                children: [
+                  RepaintBoundary(
+                    child: CustomPaint(
+                      key: kBoardCanvasKey,
+                      size: canvasSize,
+                      painter: base,
+                    ),
                   ),
-                  painter: painter,
-                ),
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: RepaintBoundary(
+                        child: CustomPaint(
+                          willChange: true,
+                          painter: overlay,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),

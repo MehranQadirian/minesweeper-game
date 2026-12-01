@@ -163,6 +163,32 @@ class NeoTheme extends ThemeExtension<NeoTheme> {
     }
   }
 
+  /// Blur-free approximation of [shadows]: a few stacked offset shapes with low
+  /// alpha. Far cheaper to rasterise than a Gaussian blur.
+  List<BoxShadow> layeredShadows(
+    NeoElevation elevation, {
+    double scale = 1,
+    double fade = 1,
+  }) {
+    if (elevation == NeoElevation.flat || elevation == NeoElevation.pressed) {
+      return const [];
+    }
+    final offset = (elevation == NeoElevation.floating ? 8.0 : 4.0) * scale;
+    const layers = 4;
+    return [
+      for (var i = 1; i <= layers; i++) ...[
+        BoxShadow(
+          color: shadow.withValues(alpha: shadow.a * 0.16 * fade),
+          offset: Offset(offset * i / layers, offset * i / layers),
+        ),
+        BoxShadow(
+          color: highlight.withValues(alpha: highlight.a * 0.22 * fade),
+          offset: Offset(-offset * i / layers, -offset * i / layers),
+        ),
+      ],
+    ];
+  }
+
   List<BoxShadow> _stack({
     required double offset,
     required double blur,

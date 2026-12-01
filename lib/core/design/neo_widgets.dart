@@ -18,6 +18,7 @@ class NeoSurface extends StatelessWidget {
     this.shadowScale = 1,
     this.color,
     this.depth,
+    this.softShadows = true,
   });
 
   final Widget child;
@@ -34,6 +35,11 @@ class NeoSurface extends StatelessWidget {
   /// Optional explicit depth, 0 = raised ... 1 = fully inset. Lets a cell show
   /// a half-pressed state while a finger is on it.
   final double? depth;
+
+  /// false: draw the shadows as a few stacked, offset, blur-free shapes. Use it
+  /// for big surfaces that are zoomed / animated, where a Gaussian blur costs
+  /// a lot every frame.
+  final bool softShadows;
 
   @override
   Widget build(BuildContext context) {
@@ -73,7 +79,9 @@ class NeoSurface extends StatelessWidget {
               colors: [top, bottom],
             ),
             borderRadius: BorderRadius.circular(radius),
-            boxShadow: neo.shadows(base, scale: shadowScale, fade: 1 - t),
+            boxShadow: softShadows
+                ? neo.shadows(base, scale: shadowScale, fade: 1 - t)
+                : neo.layeredShadows(base, scale: shadowScale, fade: 1 - t),
           ),
           child: CustomPaint(
             painter: t > 0

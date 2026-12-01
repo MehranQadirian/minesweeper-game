@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -9,8 +10,10 @@ import '../../../../core/design/neo_theme.dart';
 import '../../../../core/design/neo_widgets.dart';
 import '../../application/game_controller.dart';
 import '../../application/input_state.dart';
+import '../../domain/cell.dart';
 import '../../domain/game_config.dart';
-import 'mine_cell.dart';
+import '../../domain/game_state.dart';
+import 'board_painter.dart';
 
 /// Board grid with keyboard navigation and pointer input.
 ///
@@ -19,8 +22,9 @@ import 'mine_cell.dart';
 /// Touch:  tap = reveal (or chord on a number), long press = flag.
 ///         With flag mode on the two are swapped.
 ///
-/// One [Listener] covers the whole grid and maps positions to cells, instead of
-/// one listener per cell. That makes it possible to (a) ignore a touch as soon
+/// The grid is ONE [CustomPaint] (see board_painter.dart), not a widget per
+/// cell, so large boards stay smooth. One [Listener] covers it and maps
+/// positions to cells. That makes it possible to (a) ignore a touch as soon
 /// as a second finger lands (pinch-zoom never reveals a cell), (b) cancel on
 /// movement (panning never reveals a cell), and (c) show press feedback.
 ///
@@ -29,17 +33,53 @@ import 'mine_cell.dart';
 /// Padding between the board panel's edge and the first cell.
 const double kBoardPadding = NeoSpacing.sm + NeoSpacing.xs;
 
+/// Key of the board's canvas (tests use it to locate cells).
+const Key kBoardCanvasKey = ValueKey('board-canvas');
+
 class MineBoard extends ConsumerStatefulWidget {
-  const MineBoard({super.key, required this.cellSize});
+  const MineBoard({
+    super.key,
+    required this.cellSize,
+    this.viewTransform,
+    this.viewportSize,
+    this.viewOrigin = Offset.zero,
+  }) : assert(
+         (viewTransform == null) == (viewportSize == null),
+         'viewTransform and viewportSize go together',
+       );
 
   final double cellSize;
+
+  /// Zoom/pan transform of the surrounding viewport. When given, only the
+  /// visible cells are drawn. When null, the whole board is drawn.
+  final ValueListenable<Matrix4>? viewTransform;
+  final Size Function()? viewportSize;
+
+  /// Position of the board canvas inside the zoomable scene.
+  final Offset viewOrigin;
 
   @override
   ConsumerState<MineBoard> createState() => _MineBoardState();
 }
 
-class _MineBoardState extends ConsumerState<MineBoard> {
+class _MineBoardState extends ConsumerState<MineBoard>
+    with SingleTickerProviderStateMixin {
   final FocusNode _focus = FocusNode(debugLabel: 'MineBoard');
+
+  // ── rendering state ──
+  CellArt? _art;
+  final Map<int, CellAnim> _anims = {};
+  final Stopwatch _clock = Stopwatch()..start();
+  late final Ticker _ticker = createTicker(_onTick);
+  final ValueNotifier<int> _frame = ValueNotifier<int>(0);
+  final ValueNotifier<int> _viewTick = ValueNotifier<int>(0);
+  late final Listenable _repaint = Listenable.merge([_frame, _viewTick]);
+  ViewRange? _lastRange;
+  double _dpr = 1;
+  bool _reduceMotion = false;
+  int _pressStartMs = 0;
+  int? _hover;
+  bool _cursorVisible = false;
 
   final Set<int> _touchPointers = {};
   Timer? _longPressTimer;
@@ -52,10 +92,98 @@ class _MineBoardState extends ConsumerState<MineBoard> {
   bool _cancelled = false;
 
   @override
+  void initState() {
+    super.initState();
+    widget.viewTransform?.addListener(_onTransform);
+  }
+
+  @override
   void dispose() {
+    widget.viewTransform?.removeListener(_onTransform);
     _longPressTimer?.cancel();
+    _ticker.dispose();
+    _frame.dispose();
+    _viewTick.dispose();
     _focus.dispose();
     super.dispose();
+  }
+
+  ViewWindow? _window() {
+    final t = widget.viewTransform;
+    final v = widget.viewportSize;
+    if (t == null || v == null) return null;
+    return ViewWindow(transform: t, viewport: v, origin: widget.viewOrigin);
+  }
+
+  /// Repaint only when the set of visible cells (or the level of detail)
+  /// changes; smaller pans just move the already-recorded layer.
+  void _onTransform() {
+    final w = _window();
+    if (w == null) return;
+    final config = ref.read(gameControllerProvider).game.config;
+    final r = w.compute(
+      cell: widget.cellSize,
+      cols: config.cols,
+      rows: config.rows,
+      dpr: _dpr,
+    );
+    if (r != _lastRange) {
+      _lastRange = r;
+      _viewTick.value++;
+    }
+  }
+
+  void _ensureTicker() {
+    if (!_ticker.isActive) _ticker.start();
+  }
+
+  void _onTick(Duration elapsed) {
+    final now = _clock.elapsedMilliseconds;
+    _anims.removeWhere((k, a) => now - a.startMs > 520);
+    _frame.value++;
+    final holding = ref.read(pressedCellProvider)?.touch ?? false;
+    if (_anims.isEmpty && !holding) _ticker.stop();
+  }
+
+  void _onCellsChanged(List<Cell>? prev, List<Cell> next) {
+    if (prev == null || prev.length != next.length) {
+      _anims.clear();
+      return;
+    }
+    if (_reduceMotion) return;
+    final now = _clock.elapsedMilliseconds;
+    var any = false;
+    for (var i = 0; i < next.length; i++) {
+      final a = prev[i];
+      final b = next[i];
+      if (a == b) continue;
+      if (!a.revealed && b.revealed) {
+        _anims[i] = CellAnim(now, CellAnimKind.reveal);
+        any = true;
+      } else if (!b.revealed && b.isFlagged && !a.isFlagged) {
+        _anims[i] = CellAnim(now, CellAnimKind.flag);
+        any = true;
+      }
+    }
+    if (any) _ensureTicker();
+  }
+
+  void _onPressedChanged(PressedInfo? prev, PressedInfo? next) {
+    if (next == null) return;
+    if (prev == null || prev.index != next.index) {
+      _pressStartMs = _clock.elapsedMilliseconds;
+    }
+    if (next.touch) _ensureTicker();
+  }
+
+  void _onHover(PointerHoverEvent e) {
+    final config = ref.read(gameControllerProvider).game.config;
+    final i = _indexAt(e.localPosition, config);
+    if (i != _hover) setState(() => _hover = i);
+  }
+
+  void _onExit(PointerExitEvent e) {
+    if (_hover != null) setState(() => _hover = null);
   }
 
   GameController get _controller => ref.read(gameControllerProvider.notifier);
@@ -99,6 +227,7 @@ class _MineBoardState extends ConsumerState<MineBoard> {
   }
 
   void _onDown(PointerDownEvent e) {
+    if (_cursorVisible) setState(() => _cursorVisible = false);
     final touch = e.kind != PointerDeviceKind.mouse;
     if (touch) {
       _touchPointers.add(e.pointer);
@@ -198,6 +327,7 @@ class _MineBoardState extends ConsumerState<MineBoard> {
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     if (event is KeyUpEvent) return KeyEventResult.ignored;
+    _cursorVisible = true;
     final config = ref.read(gameControllerProvider).game.config;
     final cursorNotifier = ref.read(boardCursorProvider.notifier);
     final cursor = ref.read(boardCursorProvider) ?? 0;
@@ -241,9 +371,54 @@ class _MineBoardState extends ConsumerState<MineBoard> {
 
   @override
   Widget build(BuildContext context) {
-    final config = ref.watch(
-      gameControllerProvider.select((s) => s.game.config),
+    final neo = context.neo;
+    _dpr = MediaQuery.devicePixelRatioOf(context);
+    _reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+
+    var art = _art;
+    if (art == null || art.size != widget.cellSize || art.neo != neo) {
+      // Old pictures are released by the GC; disposing them here could race
+      // with a frame that still references them.
+      art = _art = CellArt(neo, widget.cellSize);
+    }
+
+    ref.listen<List<Cell>>(
+      gameControllerProvider.select((s) => s.game.cells),
+      _onCellsChanged,
     );
+    ref.listen<PressedInfo?>(pressedCellProvider, _onPressedChanged);
+    final game = ref.watch(gameControllerProvider.select((s) => s.game));
+    final pressed = ref.watch(pressedCellProvider);
+    final cursor = ref.watch(boardCursorProvider);
+    final config = game.config;
+    final window = _window();
+    _lastRange = window?.compute(
+      cell: widget.cellSize,
+      cols: config.cols,
+      rows: config.rows,
+      dpr: _dpr,
+    );
+
+    final painter = BoardPainter(
+      art: art,
+      cells: game.cells,
+      config: config,
+      lost: game.status == GameStatus.lost,
+      explodedIndex: game.explodedIndex,
+      over: game.isOver,
+      anims: _anims,
+      clock: _clock,
+      pressed: pressed,
+      pressStartMs: _pressStartMs,
+      hover: _hover,
+      cursor: _cursorVisible ? cursor : null,
+      window: window,
+      dpr: _dpr,
+      onPrimary: _controller.primaryAction,
+      onFlag: _controller.toggleFlag,
+      repaint: _repaint,
+    );
+
     return Focus(
       focusNode: _focus,
       onKeyEvent: _onKey,
@@ -263,28 +438,28 @@ class _MineBoardState extends ConsumerState<MineBoard> {
           elevation: NeoElevation.floating,
           radius: NeoRadii.lg,
           padding: const EdgeInsets.all(kBoardPadding),
-          child: Listener(
-            behavior: HitTestBehavior.opaque,
-            onPointerDown: _onDown,
-            onPointerMove: _onMove,
-            onPointerUp: _onUp,
-            onPointerCancel: _onCancel,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (var r = 0; r < config.rows; r++)
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      for (var c = 0; c < config.cols; c++)
-                        MineCell(
-                          key: ValueKey(r * config.cols + c),
-                          index: r * config.cols + c,
-                          size: widget.cellSize,
-                        ),
-                    ],
+          child: MouseRegion(
+            cursor: _hover != null && !game.isOver
+                ? SystemMouseCursors.click
+                : MouseCursor.defer,
+            onHover: _onHover,
+            onExit: _onExit,
+            child: Listener(
+              behavior: HitTestBehavior.opaque,
+              onPointerDown: _onDown,
+              onPointerMove: _onMove,
+              onPointerUp: _onUp,
+              onPointerCancel: _onCancel,
+              child: RepaintBoundary(
+                child: CustomPaint(
+                  key: kBoardCanvasKey,
+                  size: Size(
+                    widget.cellSize * config.cols,
+                    widget.cellSize * config.rows,
                   ),
-              ],
+                  painter: painter,
+                ),
+              ),
             ),
           ),
         ),

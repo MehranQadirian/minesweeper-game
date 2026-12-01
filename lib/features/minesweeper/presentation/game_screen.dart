@@ -233,6 +233,9 @@ class BoardZoom {
   final AnimationController _anim;
 
   Size _viewport = Size.zero;
+
+  /// Size of the visible area (the board uses it to draw only visible cells).
+  Size get viewportSize => _viewport;
   Size _content = Size.zero;
   Object? _layoutKey;
   bool animationsEnabled = true;
@@ -533,7 +536,15 @@ class _BoardViewport extends ConsumerWidget {
             onInteractionStart: (_) => zoom.stopAnimation(),
             child: Padding(
               padding: const EdgeInsets.all(_contentMargin),
-              child: MineBoard(cellSize: cell),
+              child: MineBoard(
+                cellSize: cell,
+                viewTransform: zoom.transform,
+                viewportSize: () => zoom.viewportSize,
+                viewOrigin: const Offset(
+                  _contentMargin + kBoardPadding,
+                  _contentMargin + kBoardPadding,
+                ),
+              ),
             ),
           ),
         );

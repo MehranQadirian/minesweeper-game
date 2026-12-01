@@ -8,9 +8,9 @@ lib/core/design/            NeoTheme tokens + shared widgets (NeoSurface, NeoBut
 lib/features/minesweeper/
   domain/                   Pure Dart engine: Cell, GameConfig, GameState, MinesweeperEngine
   application/              Riverpod: GameController (board+timer), Settings, BestTimes
-  presentation/             GameScreen + widgets/ (MineBoard, MineCell, GameHeader, ...)
+  presentation/             GameScreen + widgets/ (MineBoard, BoardPainter, GameHeader, ...)
 ```
-Rules: domain has no Flutter imports; one `MineCell` renders every cell state; state is immutable;
+Rules: domain has no Flutter imports; the board is ONE CustomPainter (`BoardPainter`: cached cell sprites, visible-cells-only, flat level of detail when zoomed out), never a widget per cell; state is immutable;
 rebuilds are isolated with `select`; the timer is owned by `GameController`.
 
 ## Commands

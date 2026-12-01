@@ -26,6 +26,40 @@ class MineGlyph extends StatelessWidget {
   }
 }
 
+/// Draws the mine into [size]. Top-level so the board can record it into
+/// cached pictures without building widgets.
+void paintMineGlyph(Canvas canvas, Size size, Color color, Color? cross) {
+  final c = size.center(Offset.zero);
+  final r = size.width * 0.24;
+  final spike = Paint()
+    ..color = color
+    ..strokeWidth = size.width * 0.07
+    ..strokeCap = StrokeCap.round;
+  for (var i = 0; i < 8; i++) {
+    final a = i * math.pi / 4;
+    canvas.drawLine(
+      c + Offset(math.cos(a), math.sin(a)) * r,
+      c + Offset(math.cos(a), math.sin(a)) * (r * 1.8),
+      spike,
+    );
+  }
+  canvas.drawCircle(c, r, Paint()..color = color);
+  canvas.drawCircle(
+    c + Offset(-r * 0.35, -r * 0.35),
+    r * 0.28,
+    Paint()..color = Colors.white.withValues(alpha: 0.85),
+  );
+  if (cross != null) {
+    final p = Paint()
+      ..color = cross
+      ..strokeWidth = size.width * 0.09
+      ..strokeCap = StrokeCap.round;
+    final m = size.width * 0.14;
+    canvas.drawLine(Offset(m, m), Offset(size.width - m, size.height - m), p);
+    canvas.drawLine(Offset(size.width - m, m), Offset(m, size.height - m), p);
+  }
+}
+
 class _MinePainter extends CustomPainter {
   _MinePainter(this.color, this.cross);
 
@@ -33,37 +67,8 @@ class _MinePainter extends CustomPainter {
   final Color? cross;
 
   @override
-  void paint(Canvas canvas, Size size) {
-    final c = size.center(Offset.zero);
-    final r = size.width * 0.24;
-    final spike = Paint()
-      ..color = color
-      ..strokeWidth = size.width * 0.07
-      ..strokeCap = StrokeCap.round;
-    for (var i = 0; i < 8; i++) {
-      final a = i * math.pi / 4;
-      canvas.drawLine(
-        c + Offset(math.cos(a), math.sin(a)) * r,
-        c + Offset(math.cos(a), math.sin(a)) * (r * 1.8),
-        spike,
-      );
-    }
-    canvas.drawCircle(c, r, Paint()..color = color);
-    canvas.drawCircle(
-      c + Offset(-r * 0.35, -r * 0.35),
-      r * 0.28,
-      Paint()..color = Colors.white.withValues(alpha: 0.85),
-    );
-    if (cross != null) {
-      final p = Paint()
-        ..color = cross!
-        ..strokeWidth = size.width * 0.09
-        ..strokeCap = StrokeCap.round;
-      final m = size.width * 0.14;
-      canvas.drawLine(Offset(m, m), Offset(size.width - m, size.height - m), p);
-      canvas.drawLine(Offset(size.width - m, m), Offset(m, size.height - m), p);
-    }
-  }
+  void paint(Canvas canvas, Size size) =>
+      paintMineGlyph(canvas, size, color, cross);
 
   @override
   bool shouldRepaint(_MinePainter old) =>
@@ -92,6 +97,23 @@ class FlagGlyph extends StatelessWidget {
   }
 }
 
+/// Draws the flag into [size] (top-level, see [paintMineGlyph]).
+void paintFlagGlyph(Canvas canvas, Size size, Color flagColor, Color poleColor) {
+  final w = size.width;
+  final pole = Paint()
+    ..color = poleColor
+    ..strokeWidth = w * 0.08
+    ..strokeCap = StrokeCap.round;
+  canvas.drawLine(Offset(w * 0.42, w * 0.18), Offset(w * 0.42, w * 0.82), pole);
+  canvas.drawLine(Offset(w * 0.25, w * 0.82), Offset(w * 0.62, w * 0.82), pole);
+  final flag = Path()
+    ..moveTo(w * 0.42, w * 0.16)
+    ..lineTo(w * 0.78, w * 0.32)
+    ..lineTo(w * 0.42, w * 0.5)
+    ..close();
+  canvas.drawPath(flag, Paint()..color = flagColor);
+}
+
 class _FlagPainter extends CustomPainter {
   _FlagPainter(this.flagColor, this.poleColor);
 
@@ -99,29 +121,8 @@ class _FlagPainter extends CustomPainter {
   final Color poleColor;
 
   @override
-  void paint(Canvas canvas, Size size) {
-    final w = size.width;
-    final pole = Paint()
-      ..color = poleColor
-      ..strokeWidth = w * 0.08
-      ..strokeCap = StrokeCap.round;
-    canvas.drawLine(
-      Offset(w * 0.42, w * 0.18),
-      Offset(w * 0.42, w * 0.82),
-      pole,
-    );
-    canvas.drawLine(
-      Offset(w * 0.25, w * 0.82),
-      Offset(w * 0.62, w * 0.82),
-      pole,
-    );
-    final flag = Path()
-      ..moveTo(w * 0.42, w * 0.16)
-      ..lineTo(w * 0.78, w * 0.32)
-      ..lineTo(w * 0.42, w * 0.5)
-      ..close();
-    canvas.drawPath(flag, Paint()..color = flagColor);
-  }
+  void paint(Canvas canvas, Size size) =>
+      paintFlagGlyph(canvas, size, flagColor, poleColor);
 
   @override
   bool shouldRepaint(_FlagPainter old) =>

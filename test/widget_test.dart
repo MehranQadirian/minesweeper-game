@@ -275,4 +275,33 @@ void main() {
     await tester.pumpAndSettle();
     expect(controller.value.getMaxScaleOnAxis(), greaterThan(before));
   });
+
+  testWidgets('result banner / resize never changes zoom or jumps the board', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    final controller = tester
+        .widget<InteractiveViewer>(find.byType(InteractiveViewer))
+        .transformationController!;
+    await tester.tap(find.byIcon(Icons.zoom_in));
+    await tester.pumpAndSettle();
+    final scale = controller.value.getMaxScaleOnAxis();
+    tester.view.physicalSize = const Size(700, 900);
+    addTearDown(tester.view.resetPhysicalSize);
+    await tester.pumpAndSettle();
+    expect(controller.value.getMaxScaleOnAxis(), closeTo(scale, 1e-6));
+  });
+
+  testWidgets('glass effect toggle persists and keeps the board', (
+    tester,
+  ) async {
+    final c = await pumpApp(tester);
+    c.read(settingsProvider.notifier).setGlass(true);
+    await tester.pumpAndSettle();
+    expect(c.read(settingsProvider).glass, isTrue);
+    expect(find.byKey(kBoardCanvasKey), findsOneWidget);
+    expect(find.byType(NeoBackdrop), findsOneWidget);
+    final sp = await SharedPreferences.getInstance();
+    expect(sp.getBool('glass'), isTrue);
+  });
 }

@@ -218,6 +218,16 @@ double get _baseCell => _isTouchPlatform ? 48.0 : 36.0;
 const double _contentMargin = 24;
 
 /// Owns the zoom/pan transform of the board and the animated zoom buttons.
+///
+/// Stability rules (each one fixes a "board jumps / suddenly zooms out" bug):
+///  * A re-fit happens ONLY when the game configuration changes. Viewport size
+///    changes (result banner animating, window resize, keyboard, rotation)
+///    just shift the view so the point at the viewport centre stays put.
+///  * Pan is unbounded while the finger is down; on release the view is eased
+///    back so that part of the board always stays on screen. No fling, so
+///    nothing fights the settle animation.
+///  * Button zooms chain from the animation target, not the half-way value.
+///  * Every user gesture stops a running animation first.
 class BoardZoom {
   BoardZoom(TickerProvider vsync)
     : _anim = AnimationController(
@@ -237,9 +247,12 @@ class BoardZoom {
   /// Size of the visible area (the board uses it to draw only visible cells).
   Size get viewportSize => _viewport;
   Size _content = Size.zero;
-  Object? _layoutKey;
+  Object? _configKey;
   bool animationsEnabled = true;
   bool _disposed = false;
+  bool _pendingFit = false;
+  Size _pendingShift = Size.zero;
+  bool _shiftScheduled = false;
 
   double _s0 = 1, _x0 = 0, _y0 = 0, _s1 = 1, _x1 = 0, _y1 = 0;
 
@@ -305,15 +318,14 @@ class BoardZoom {
     animate: animate,
   );
 
-  /// Called by the viewport on every layout; re-fits when the available space,
-  /// board size or game configuration changed (never on a user zoom).
-  void layout(Size viewport, Size content, Object key) {
+  /// Called by the viewport on every layout. [configKey] identifies the game
+  /// configuration; only a change of it re-fits the board.
+  void layout(Size viewport, Size content, Object configKey) {
+    final old = _viewport;
     _viewport = viewport;
     _content = content;
-    if (_layoutKey == key) return;
-    final first = _layoutKey == null;
-    _layoutKey = key;
-    if (first) {
+    if (_configKey == null) {
+      _configKey = configKey;
       // Nothing listens to the controller yet, so set it synchronously and the
       // very first frame is already correctly zoomed.
       final s = _startScale;
@@ -322,26 +334,97 @@ class BoardZoom {
         (viewport.width - content.width * s) / 2,
         (viewport.height - content.height * s) / 2,
       );
-    } else {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!_disposed) _centered(_startScale, animate: true);
-      });
+      return;
+    }
+    if (_configKey != configKey) {
+      _configKey = configKey;
+      if (!_pendingFit) {
+        _pendingFit = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _pendingFit = false;
+          if (!_disposed) _centered(_startScale, animate: true);
+        });
+      }
+      return;
+    }
+    if (old != viewport && !old.isEmpty) {
+      // Keep whatever is at the viewport centre where it is.
+      _pendingShift += Size(
+        (viewport.width - old.width) / 2,
+        (viewport.height - old.height) / 2,
+      );
+      if (!_shiftScheduled) {
+        _shiftScheduled = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _shiftScheduled = false;
+          final d = _pendingShift;
+          _pendingShift = Size.zero;
+          if (_disposed || _pendingFit) return;
+          if (_anim.isAnimating) {
+            _x0 += d.width;
+            _x1 += d.width;
+            _y0 += d.height;
+            _y1 += d.height;
+            return;
+          }
+          final t = transform.value.getTranslation();
+          transform.value = _matrix(scale, t.x + d.width, t.y + d.height);
+          settle(animate: false);
+        });
+      }
     }
   }
 
+  /// A gesture begins: stop any running animation.
   void stopAnimation() => _anim.stop();
+
+  /// Keeps at least a quarter of the board (min 96 px) on screen. Called when
+  /// a gesture ends so a pan can never lose the board.
+  void settle({bool animate = true}) {
+    if (_disposed || _viewport.isEmpty) return;
+    final s = scale;
+    final t = transform.value.getTranslation();
+    double fix(double pos, double content, double view) {
+      final size = content * s;
+      final keep = math.min(math.max(96.0, size * 0.25), math.min(size, view));
+      return pos.clamp(keep - size, view - keep).toDouble();
+    }
+
+    final x = fix(t.x, _content.width, _viewport.width);
+    final y = fix(t.y, _content.height, _viewport.height);
+    if ((x - t.x).abs() < 0.5 && (y - t.y).abs() < 0.5) return;
+    _go(s, x, y, animate: animate);
+  }
 
   /// Show the whole board.
   void showAll() => _centered(fitScale.clamp(minScale, 1.5), animate: true);
 
   void zoomBy(double factor) {
-    final s = scale;
+    // Chain from where a running animation is heading, not where it is now.
+    final animating = _anim.isAnimating;
+    final s = animating ? _s1 : scale;
+    final t = transform.value.getTranslation();
+    final tx = animating ? _x1 : t.x;
+    final ty = animating ? _y1 : t.y;
     final s1 = (s * factor).clamp(minScale, maxScale);
     final f = s1 / s;
-    final t = transform.value.getTranslation();
     final cx = _viewport.width / 2;
     final cy = _viewport.height / 2;
-    _go(s1, f * (t.x - cx) + cx, f * (t.y - cy) + cy, animate: true);
+    if (animating) {
+      // Re-base the animation from the current value to the new target.
+      final from = transform.value;
+      final ft = from.getTranslation();
+      _anim.stop();
+      _s0 = from.getMaxScaleOnAxis();
+      _x0 = ft.x;
+      _y0 = ft.y;
+      _s1 = s1;
+      _x1 = f * (tx - cx) + cx;
+      _y1 = f * (ty - cy) + cy;
+      _anim.forward(from: 0);
+      return;
+    }
+    _go(s1, f * (tx - cx) + cx, f * (ty - cy) + cy, animate: true);
   }
 }
 
@@ -524,7 +607,7 @@ class _BoardViewport extends ConsumerWidget {
           );
         }
 
-        zoom.layout(viewport, content, (config, viewport));
+        zoom.layout(viewport, content, config);
 
         return ClipRect(
           child: InteractiveViewer(
@@ -532,8 +615,11 @@ class _BoardViewport extends ConsumerWidget {
             constrained: false,
             minScale: zoom.minScale,
             maxScale: BoardZoom.maxScale,
-            boundaryMargin: const EdgeInsets.all(160),
+            boundaryMargin: const EdgeInsets.all(double.infinity),
+            scaleFactor: 600,
+            interactionEndFrictionCoefficient: 1e-9,
             onInteractionStart: (_) => zoom.stopAnimation(),
+            onInteractionEnd: (_) => zoom.settle(),
             child: Padding(
               padding: const EdgeInsets.all(_contentMargin),
               child: MineBoard(

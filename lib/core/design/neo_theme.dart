@@ -56,6 +56,7 @@ class NeoTheme extends ThemeExtension<NeoTheme> {
     required this.danger,
     required this.success,
     required this.numberColors,
+    this.glass = false,
   });
 
   final Brightness brightness;
@@ -86,6 +87,33 @@ class NeoTheme extends ThemeExtension<NeoTheme> {
 
   /// Colours for the digits 1..8 (index 0 = digit 1). All >= 4.5:1 on [surface].
   final List<Color> numberColors;
+
+  /// Neomorphism + glassmorphism hybrid: translucent frosted surfaces with a
+  /// bright rim over a soft colour backdrop (see `NeoBackdrop`).
+  final bool glass;
+
+  /// Glass variants are built once so theme identity (and the cached cell
+  /// sprites keyed on it) stays stable.
+  static final NeoTheme lightGlass = light.withGlass();
+  static final NeoTheme darkGlass = dark.withGlass();
+
+  NeoTheme withGlass() => NeoTheme(
+    brightness: brightness,
+    surface: surface,
+    surfaceHover: surfaceHover,
+    highlight: highlight,
+    shadow: shadow,
+    insetFill: insetFill,
+    insetDark: insetDark,
+    insetLight: insetLight,
+    textPrimary: textPrimary,
+    textSecondary: textSecondary,
+    accent: accent,
+    danger: danger,
+    success: success,
+    numberColors: numberColors,
+    glass: true,
+  );
 
   /// Palette rules (eye comfort): no pure white and no pure black; the
   /// highlight is only a few steps lighter than the surface and the shadow only
@@ -222,6 +250,7 @@ class NeoTheme extends ThemeExtension<NeoTheme> {
     danger: danger,
     success: success,
     numberColors: numberColors,
+    glass: glass,
   );
 
   @override
@@ -245,7 +274,7 @@ ThemeData buildNeoThemeData(NeoTheme neo) {
     ),
   );
   return base.copyWith(
-    scaffoldBackgroundColor: neo.surface,
+    scaffoldBackgroundColor: neo.glass ? Colors.transparent : neo.surface,
     extensions: [neo],
     textTheme: base.textTheme.apply(
       bodyColor: neo.textPrimary,

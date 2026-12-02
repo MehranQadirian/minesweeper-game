@@ -47,6 +47,12 @@ class SettingsPanel extends ConsumerWidget {
           value: settings.questionMarks,
           onChanged: notifier.setQuestionMarks,
         ),
+        const SizedBox(height: NeoSpacing.sm),
+        NeoToggle(
+          label: 'Glass effect',
+          value: settings.glass,
+          onChanged: notifier.setGlass,
+        ),
         const SizedBox(height: NeoSpacing.md),
         NeoSegmented<ThemeMode>(
           value: settings.themeMode,

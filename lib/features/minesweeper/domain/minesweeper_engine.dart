@@ -121,7 +121,23 @@ class MinesweeperEngine {
       }
       cells[i] = cell.copyWith(revealed: true, mark: CellMark.none);
       newlyRevealed++;
-      if (cell.adjacent == 0) stack.addAll(config.neighbors(i));
+      if (cell.adjacent == 0) {
+        // Inline neighbour walk: no per-cell list allocation, and already
+        // revealed / flagged cells are never pushed again.
+        final r = i ~/ config.cols;
+        final c = i % config.cols;
+        for (var dr = -1; dr <= 1; dr++) {
+          final nr = r + dr;
+          if (nr < 0 || nr >= config.rows) continue;
+          for (var dc = -1; dc <= 1; dc++) {
+            final nc = c + dc;
+            if ((dr == 0 && dc == 0) || nc < 0 || nc >= config.cols) continue;
+            final n = nr * config.cols + nc;
+            final nb = cells[n];
+            if (!nb.revealed && !nb.isFlagged) stack.add(n);
+          }
+        }
+      }
     }
 
     final revealed = state.revealed + newlyRevealed;

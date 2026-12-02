@@ -88,6 +88,79 @@ RRect faceRRect(double size) {
 ///
 /// [t] = 0: raised (light edge top-left, dark edge bottom-right, convex face)
 /// [t] = 1: inset  (dark inner edge top-left, light inner edge bottom-right)
+/// Glass variant of a cell: frosted translucent tile with a bright rim; a
+/// revealed cell is a darker, nearly opaque "dent" so the two states stay
+/// unmistakable. Only blur-free shapes (same cost as the neomorphic face).
+void _paintGlassFace(
+  Canvas canvas,
+  double size,
+  NeoTheme neo,
+  double t,
+  Color? fill,
+  RRect rr,
+  double e,
+) {
+  final dark = neo.brightness == Brightness.dark;
+  final raised = 1 - t;
+  final face = rr.outerRect;
+  if (raised > 0.01) {
+    for (var i = 1; i <= 2; i++) {
+      canvas.drawRRect(
+        rr.shift(Offset(0, e * 0.8 * i)),
+        Paint()
+          ..color = neo.shadow.withValues(alpha: (dark ? 0.3 : 0.2) * raised),
+      );
+    }
+  }
+  final inset = fill ?? neo.insetFill;
+  final Color top;
+  final Color bottom;
+  if (fill != null && t < 0.5) {
+    top = Color.alphaBlend(fill.withValues(alpha: 0.7), neo.surface);
+    bottom = Color.alphaBlend(fill.withValues(alpha: 0.5), neo.surface);
+  } else {
+    top = Color.lerp(
+      Colors.white.withValues(alpha: dark ? 0.16 : 0.62),
+      inset.withValues(alpha: 0.82),
+      t,
+    )!;
+    bottom = Color.lerp(
+      Colors.white.withValues(alpha: dark ? 0.06 : 0.3),
+      inset.withValues(alpha: 0.95),
+      t,
+    )!;
+  }
+  canvas.drawRRect(
+    rr,
+    Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [top, bottom],
+      ).createShader(face),
+  );
+  final rim = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = math.max(1, size * 0.025)
+    ..shader = LinearGradient(
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+      colors: [
+        Color.lerp(
+          Colors.white.withValues(alpha: dark ? 0.4 : 0.9),
+          neo.insetDark.withValues(alpha: 0.7),
+          t,
+        )!,
+        Color.lerp(
+          Colors.white.withValues(alpha: dark ? 0.05 : 0.15),
+          neo.insetLight.withValues(alpha: 0.5),
+          t,
+        )!,
+      ],
+    ).createShader(face);
+  canvas.drawRRect(rr.deflate(0.5), rim);
+}
+
 void paintCellFace(
   Canvas canvas,
   double size,
@@ -102,6 +175,11 @@ void paintCellFace(
     Radius.circular(face.shortestSide * 0.24),
   );
   final raised = 1 - t;
+
+  if (neo.glass) {
+    _paintGlassFace(canvas, size, neo, t, fill, rr, e);
+    return;
+  }
 
   if (raised > 0.01) {
     for (var i = 1; i <= 3; i++) {

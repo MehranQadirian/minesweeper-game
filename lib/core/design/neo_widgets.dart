@@ -71,6 +71,9 @@ class NeoSurface extends StatelessWidget {
           insetColor,
           t,
         )!;
+        if (neo.glass) {
+          return _glass(neo, t, child!, base);
+        }
         return DecoratedBox(
           decoration: BoxDecoration(
             gradient: LinearGradient(
@@ -99,6 +102,200 @@ class NeoSurface extends StatelessWidget {
       },
     );
   }
+}
+
+extension on NeoSurface {
+  /// Frosted-glass variant: translucent fill, bright rim, soft drop shadow.
+  /// No BackdropFilter: the backdrop is static and already blurred, so the
+  /// "frost" costs nothing per frame.
+  Widget _glass(NeoTheme neo, double t, Widget child, NeoElevation base) {
+    final dark = neo.brightness == Brightness.dark;
+    final tint = color ?? Colors.white;
+    final a0 = dark ? 0.09 : 0.55;
+    final a1 = dark ? 0.04 : 0.25;
+    final raised = 1 - t;
+    final fillTop = Color.lerp(
+      tint.withValues(alpha: a0),
+      neo.insetFill.withValues(alpha: 0.78),
+      t,
+    )!;
+    final fillBottom = Color.lerp(
+      tint.withValues(alpha: a1),
+      neo.insetFill.withValues(alpha: 0.9),
+      t,
+    )!;
+    final sc = shadowScale;
+    final shadows = base == NeoElevation.flat
+        ? const <BoxShadow>[]
+        : softShadows
+        ? [
+            BoxShadow(
+              color: neo.shadow.withValues(alpha: (dark ? 0.55 : 0.4) * raised),
+              offset: Offset(0, 6 * sc),
+              blurRadius: 18 * sc,
+            ),
+          ]
+        : [
+            for (var i = 1; i <= 3; i++)
+              BoxShadow(
+                color: neo.shadow.withValues(
+                  alpha: (dark ? 0.2 : 0.14) * raised,
+                ),
+                offset: Offset(0, 2.5 * sc * i),
+              ),
+          ];
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [fillTop, fillBottom],
+        ),
+        borderRadius: BorderRadius.circular(radius),
+        boxShadow: shadows,
+      ),
+      child: CustomPaint(
+        foregroundPainter: _RimPainter(
+          radius: radius,
+          light: Colors.white.withValues(alpha: dark ? 0.32 : 0.85),
+          faint: Colors.white.withValues(alpha: dark ? 0.04 : 0.1),
+          inset: t,
+          insetDark: neo.insetDark,
+        ),
+        painter: t > 0
+            ? _InsetPainter(
+                t: t * 0.8,
+                radius: radius,
+                depth: (3.5 * sc).clamp(1.2, 6.0),
+                dark: neo.insetDark,
+                light: neo.insetLight,
+              )
+            : null,
+        child: child,
+      ),
+    );
+  }
+}
+
+/// 1 px gradient rim: bright at the light-facing top-left edge.
+class _RimPainter extends CustomPainter {
+  const _RimPainter({
+    required this.radius,
+    required this.light,
+    required this.faint,
+    required this.inset,
+    required this.insetDark,
+  });
+
+  final double radius;
+  final Color light;
+  final Color faint;
+  final double inset;
+  final Color insetDark;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final rect = Offset.zero & size;
+    final rr = RRect.fromRectAndRadius(
+      rect.deflate(0.5),
+      Radius.circular(radius),
+    );
+    final top = Color.lerp(light, insetDark.withValues(alpha: 0.6), inset)!;
+    final bottom = Color.lerp(faint, light.withValues(alpha: 0.3), inset)!;
+    canvas.drawRRect(
+      rr,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1
+        ..shader = LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [top, bottom],
+        ).createShader(rect),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_RimPainter o) =>
+      o.radius != radius ||
+      o.light != light ||
+      o.faint != faint ||
+      o.inset != inset ||
+      o.insetDark != insetDark;
+}
+
+/// Static, pre-blurred colour backdrop behind glass surfaces. Painted once
+/// (RepaintBoundary) with radial gradients: no blur filter at run time.
+class NeoBackdrop extends StatelessWidget {
+  const NeoBackdrop({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final neo = context.neo;
+    return ColoredBox(
+      color: neo.surface,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          RepaintBoundary(
+            child: CustomPaint(
+              painter: _BackdropPainter(
+                accent: neo.accent,
+                success: neo.success,
+                danger: neo.danger,
+                dark: neo.brightness == Brightness.dark,
+              ),
+            ),
+          ),
+          child,
+        ],
+      ),
+    );
+  }
+}
+
+class _BackdropPainter extends CustomPainter {
+  const _BackdropPainter({
+    required this.accent,
+    required this.success,
+    required this.danger,
+    required this.dark,
+  });
+
+  final Color accent;
+  final Color success;
+  final Color danger;
+  final bool dark;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final m = size.shortestSide;
+    void blob(Color c, Offset at, double r, double alpha) {
+      canvas.drawCircle(
+        at,
+        r,
+        Paint()
+          ..shader = RadialGradient(
+            colors: [c.withValues(alpha: alpha), c.withValues(alpha: 0)],
+          ).createShader(Rect.fromCircle(center: at, radius: r)),
+      );
+    }
+
+    final k = dark ? 0.08 : 0.16;
+    blob(accent, Offset(size.width * 0.12, size.height * 0.1), m * 0.9, k);
+    blob(success, Offset(size.width * 0.9, size.height * 0.45), m * 0.8, k * 0.8);
+    blob(danger, Offset(size.width * 0.3, size.height * 0.98), m * 0.8, k * 0.7);
+  }
+
+  @override
+  bool shouldRepaint(_BackdropPainter o) =>
+      o.accent != accent ||
+      o.success != success ||
+      o.danger != danger ||
+      o.dark != dark;
 }
 
 /// Paints inner shadows (Flutter's [BoxShadow] has no inset mode).

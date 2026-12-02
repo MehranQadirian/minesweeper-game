@@ -17,6 +17,7 @@ class Settings {
     this.questionMarks = false,
     this.themeMode = ThemeMode.system,
     this.seenHelp = false,
+    this.glass = false,
   });
 
   final Difficulty difficulty;
@@ -24,6 +25,9 @@ class Settings {
   final bool questionMarks;
   final ThemeMode themeMode;
   final bool seenHelp;
+
+  /// Neomorphism + glassmorphism hybrid look (pure neomorphism when false).
+  final bool glass;
 
   /// The board configuration implied by the settings.
   GameConfig get config => difficulty.preset ?? custom;
@@ -34,6 +38,7 @@ class Settings {
     bool? questionMarks,
     ThemeMode? themeMode,
     bool? seenHelp,
+    bool? glass,
   }) {
     return Settings(
       difficulty: difficulty ?? this.difficulty,
@@ -41,6 +46,7 @@ class Settings {
       questionMarks: questionMarks ?? this.questionMarks,
       themeMode: themeMode ?? this.themeMode,
       seenHelp: seenHelp ?? this.seenHelp,
+      glass: glass ?? this.glass,
     );
   }
 }
@@ -53,6 +59,7 @@ class SettingsController extends Notifier<Settings> {
   static const _kQuestion = 'questionMarks';
   static const _kTheme = 'themeMode';
   static const _kHelp = 'seenHelp';
+  static const _kGlass = 'glass';
 
   SharedPreferences get _prefs => ref.read(sharedPreferencesProvider);
 
@@ -74,6 +81,7 @@ class SettingsController extends Notifier<Settings> {
           ThemeMode.values.asNameMap()[p.getString(_kTheme)] ??
           ThemeMode.system,
       seenHelp: p.getBool(_kHelp) ?? false,
+      glass: p.getBool(_kGlass) ?? false,
     );
   }
 
@@ -100,6 +108,12 @@ class SettingsController extends Notifier<Settings> {
   void setThemeMode(ThemeMode value) {
     state = state.copyWith(themeMode: value);
     _prefs.setString(_kTheme, value.name);
+  }
+
+  void setGlass(bool value) {
+    if (value == state.glass) return;
+    state = state.copyWith(glass: value);
+    _prefs.setBool(_kGlass, value);
   }
 
   void markHelpSeen() {

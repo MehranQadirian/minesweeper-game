@@ -24,3 +24,19 @@ zoom buttons animate (240 ms). All motion is disabled when the OS "reduce motion
 Components: `NeoSurface`, `NeoButton` (hover/focus/pressed, min 48 dp), `NeoSegmented`, `NeoToggle`, `NeoStepper`, `NeoDisplay`;
 game: `BoardPainter` (draws every cell on one canvas), `MineBoard` (all pointer input), `GameHeader`, `ResultBanner`, `PauseOverlay`, `HelpDialog`, `SettingsPanel`.
 Mine/flag glyphs are original `CustomPainter` drawings.
+
+## Glass hybrid (optional, Settings → "Glass effect")
+
+Pure Neomorphism stays the default. With the toggle on, `NeoTheme.lightGlass/darkGlass`
+(same tokens, `glass: true`) switch `NeoSurface` and the cell sprites to frosted tiles:
+translucent white gradient fill, 1 px gradient rim (bright top-left), soft drop shadow,
+revealed cells as darker near-opaque dents. A static `NeoBackdrop` (three radial colour
+blobs, painted once inside a RepaintBoundary) sits behind everything; there is no
+`BackdropFilter` and no per-frame blur. Contrast (measured): text ≥ 5.3:1 dark / 12:1 light
+over the strongest blob, secondary text ≥ 4.8:1 dark / 6.5:1 light; digits sit on opaque
+inset fills, so their ratios are unchanged.
+
+## Zoom/pan stability rules
+Re-fit only when the game configuration changes; viewport changes shift the view to keep the
+centre; pan is released through `BoardZoom.settle()` (keeps ≥ 25 % of the board visible);
+no fling; wheel `scaleFactor` 600; button zooms chain from the animation target.

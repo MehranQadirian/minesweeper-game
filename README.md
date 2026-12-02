@@ -2,6 +2,7 @@
 
 Minesweeper inspired by the Windows XP classic, restyled with a Neomorphism (Soft UI) look.
 Flutter + Riverpod. Targets: **Windows, Linux, Android**.
+<img width="1660" height="380" alt="header-dark" src="https://github.com/user-attachments/assets/3c0a764f-8880-4c75-8db9-396544891f24" />
 
 ## Status (read this first)
 

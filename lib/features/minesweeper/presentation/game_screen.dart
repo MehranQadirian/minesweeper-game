@@ -251,7 +251,7 @@ class BoardZoom {
   bool animationsEnabled = true;
   bool _disposed = false;
   bool _pendingFit = false;
-  Size _pendingShift = Size.zero;
+  Offset _pendingShift = Offset.zero;
   bool _shiftScheduled = false;
 
   double _s0 = 1, _x0 = 0, _y0 = 0, _s1 = 1, _x1 = 0, _y1 = 0;
@@ -349,7 +349,7 @@ class BoardZoom {
     }
     if (old != viewport && !old.isEmpty) {
       // Keep whatever is at the viewport centre where it is.
-      _pendingShift += Size(
+      _pendingShift += Offset(
         (viewport.width - old.width) / 2,
         (viewport.height - old.height) / 2,
       );
@@ -358,17 +358,17 @@ class BoardZoom {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           _shiftScheduled = false;
           final d = _pendingShift;
-          _pendingShift = Size.zero;
+          _pendingShift = Offset.zero;
           if (_disposed || _pendingFit) return;
           if (_anim.isAnimating) {
-            _x0 += d.width;
-            _x1 += d.width;
-            _y0 += d.height;
-            _y1 += d.height;
+            _x0 += d.dx;
+            _x1 += d.dx;
+            _y0 += d.dy;
+            _y1 += d.dy;
             return;
           }
           final t = transform.value.getTranslation();
-          transform.value = _matrix(scale, t.x + d.width, t.y + d.height);
+          transform.value = _matrix(scale, t.x + d.dx, t.y + d.dy);
           settle(animate: false);
         });
       }
